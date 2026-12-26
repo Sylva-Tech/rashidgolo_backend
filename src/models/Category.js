@@ -1,0 +1,15 @@
+import mongoose from 'mongoose';
+
+const categorySchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  description: { type: String, default: '', maxlength: 500 },
+  image: { url: { type: String, default: '' }, alt: { type: String, default: '' } },
+  sortOrder: { type: Number, default: 0 },
+  published: { type: Boolean, default: true },
+  seoTitle: { type: String, default: '' },
+  seoDescription: { type: String, default: '' }
+}, { timestamps: true });
+
+categorySchema.index({ published: 1, sortOrder: 1 });
+export default mongoose.model('Category', categorySchema);

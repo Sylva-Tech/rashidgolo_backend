@@ -1,0 +1,403 @@
+import { Router } from 'express';
+import argon2 from 'argon2';
+import jwt from 'jsonwebtoken';
+import { createHash, randomBytes } from 'node:crypto';
+import multer from 'multer';
+import { z } from 'zod';
+import Product from '../models/Product.js';
+import Category from '../models/Category.js';
+import AdminUser from '../models/AdminUser.js';
+import Enquiry from '../models/Enquiry.js';
+import Advertisement from '../models/Advertisement.js';
+import TickerMessage from '../models/TickerMessage.js';
+import WebsiteSettings from '../models/WebsiteSettings.js';
+import Service from '../models/Service.js';
+import Booking from '../models/Booking.js';
+import AnalyticsEvent from '../models/AnalyticsEvent.js';
+import AuditLog from '../models/AuditLog.js';
+import MediaAsset from '../models/MediaAsset.js';
+import AdminInvite from '../models/AdminInvite.js';
+import PasswordResetToken from '../models/PasswordResetToken.js';
+import Payment from '../models/Payment.js';
+import Order from '../models/Order.js';
+import { authenticate, authorize, permissionsForRole } from '../middleware/auth.js';
+import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
+import { getCloudinary, uploadImage } from '../services/cloudinary.js';
+
+const router = Router();
+const publicRouter = Router();
+const adminRouter = Router();
+const slugify = (value) => String(value || '').trim().toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const paging = (req) => ({ page: Math.max(1, Number(req.query.page) || 1), limit: Math.min(100, Math.max(1, Number(req.query.limit) || 24)) });
+const safeObject = (obj) => Object.fromEntries(Object.entries(obj).filter(([key]) => !key.startsWith('$') && !key.includes('.')));
+const parseBoolean = (value) => value === true || value === 'true' || value === 'on' || value === '1';
+const safePublicUrl = (value) => {
+  if (typeof value !== 'string' || !value) return true;
+  if (value.startsWith('/') && !value.startsWith('//') || value.startsWith('#')) return true;
+  try { return new URL(value).protocol === 'https:'; } catch { return false; }
+};
+const handle = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const createSchema = z.object({ name: z.string().trim().min(1).max(100), phone: z.string().trim().min(4).max(30), email: z.string().trim().email().max(150).optional().or(z.literal('')), product: z.string().max(160).optional(), message: z.string().trim().min(1).max(2000), website: z.string().optional() });
+const eventSchema = z.object({ type: z.enum(['page-view','product-view','whatsapp-click','call-click','ad-impression','ad-click','ticker-click']), path: z.string().max(300).optional(), resourceId: z.string().max(150).optional() });
+const tokenHash = (token) => createHash('sha256').update(token).digest('hex');
+const permissionNames = new Set(['products.view','products.create','products.edit','products.delete','categories.manage','media.manage','ads.view','ads.create','ads.edit','ads.delete','enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage','payments.view','payments.manage','settings.manage','users.manage','reports.view']);
+const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 8 }, fileFilter: (_req, file, callback) => callback(null, ['image/jpeg','image/png','image/webp','image/avif'].includes(file.mimetype)) });
+
+function validate(schema, body) {
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    const error = new Error(result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join(', '));
+    error.status = 400;
+    throw error;
+  }
+  return result.data;
+}
+
+function itemResponse(items, total, page, limit) {
+  return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
+}
+
+// Authentication with httpOnly cookie; secure cookie flags are enabled in production.
+publicRouter.post('/auth/login', handle(async (req, res) => {
+  const body = validate(z.object({ email: z.string().email().max(150), password: z.string().min(1).max(200) }), req.body);
+  const user = await AdminUser.findOne({ email: body.email.toLowerCase(), active: true }).select('+passwordHash');
+  if (!user || !(await argon2.verify(user.passwordHash, body.password))) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  user.lastLoginAt = new Date();
+  await user.save();
+  const token = jwt.sign({ sub: user.id, sv: user.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '8h', issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
+  res.cookie('admin_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: 8 * 60 * 60 * 1000, path: '/' });
+  res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, permissions: [...new Set([...permissionsForRole(user.role), ...user.permissions])] } });
+}));
+publicRouter.post('/auth/logout', authenticate, handle(async (req, res) => { await AdminUser.updateOne({ _id: req.admin._id }, { $inc: { sessionVersion: 1 } }); res.clearCookie('admin_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/' }); res.status(204).end(); }));
+publicRouter.get('/auth/me', authenticate, (req, res) => res.json({ user: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, permissions: [...new Set([...permissionsForRole(req.admin.role), ...req.admin.permissions])] } }));
+publicRouter.post('/auth/accept-invitation', handle(async (req, res) => {
+  const body = validate(z.object({ token: z.string().min(32).max(200), password: z.string().min(14).max(200) }), req.body);
+  const invite = await AdminInvite.findOne({ tokenHash: tokenHash(body.token), expiresAt: { $gt: new Date() }, acceptedAt: null });
+  if (!invite) return res.status(400).json({ message: 'This invitation is invalid or has expired.' });
+  const passwordHash = await argon2.hash(body.password, { type: argon2.argon2id });
+  await AdminUser.create({ name: invite.name, email: invite.email, role: invite.role, permissions: invite.permissions, passwordHash, active: true });
+  invite.acceptedAt = new Date();
+  await invite.save();
+  res.status(201).json({ message: 'Administrator account created. You may now sign in.' });
+}));
+publicRouter.post('/auth/forgot-password', handle(async (req, res) => {
+  const body = validate(z.object({ email: z.string().email().max(150) }), req.body);
+  const user = await AdminUser.findOne({ email: body.email.toLowerCase(), active: true });
+  if (user) {
+    const token = randomBytes(32).toString('hex');
+    await PasswordResetToken.findOneAndUpdate({ user: user._id }, { user: user._id, tokenHash: tokenHash(token), expiresAt: new Date(Date.now() + 30 * 60 * 1000) }, { upsert: true, new: true });
+    const resetUrl = `${process.env.FRONTEND_ORIGIN || 'http://localhost:5173'}/admin/reset-password?token=${encodeURIComponent(token)}`;
+    try { await sendAdminMessage({ to: user.email, subject: 'Rashid Golo administrator password reset', text: `Use this link within 30 minutes to reset your administrator password:\n${resetUrl}\n\nIf you did not request this, ignore this email.` }); }
+    catch (error) { console.error('Password reset email failed:', error.message); }
+  }
+  res.json({ message: 'If an active account exists for that email, a reset link will be sent.' });
+}));
+publicRouter.post('/auth/reset-password', handle(async (req, res) => {
+  const body = validate(z.object({ token: z.string().min(32).max(200), password: z.string().min(14).max(200) }), req.body);
+  const reset = await PasswordResetToken.findOne({ tokenHash: tokenHash(body.token), expiresAt: { $gt: new Date() } });
+  if (!reset) return res.status(400).json({ message: 'This reset link is invalid or has expired.' });
+  await AdminUser.findByIdAndUpdate(reset.user, { $set: { passwordHash: await argon2.hash(body.password, { type: argon2.argon2id }) }, $inc: { sessionVersion: 1 } });
+  await PasswordResetToken.deleteOne({ _id: reset._id });
+  res.json({ message: 'Password updated. Please sign in.' });
+}));
+
+publicRouter.get('/products', handle(async (req, res) => {
+  const { page, limit } = paging(req);
+  const filter = { status: 'published' };
+  if (req.query.featured === 'true') filter.featured = true;
+  if (req.query.category) {
+    const category = await Category.findOne({ slug: String(req.query.category), published: true }).select('_id');
+    if (!category) return res.json(itemResponse([], 0, page, limit));
+    filter.category = category._id;
+  }
+  if (req.query.q) filter.$text = { $search: String(req.query.q).slice(0, 80) };
+  const [items, total] = await Promise.all([Product.find(filter).populate({ path: 'category', select: 'name slug' }).sort({ featured: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Product.countDocuments(filter)]);
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.json(itemResponse(items, total, page, limit));
+}));
+publicRouter.get('/products/:slug', handle(async (req, res) => {
+  const item = await Product.findOne({ slug: req.params.slug, status: 'published' }).populate({ path: 'category', select: 'name slug' }).lean();
+  if (!item) return res.status(404).json({ message: 'Product not found.' });
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.json({ item });
+}));
+publicRouter.get('/categories', handle(async (_req, res) => {
+  const items = await Category.find({ published: true }).sort({ sortOrder: 1, name: 1 }).lean();
+  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  res.json({ items });
+}));
+publicRouter.get('/categories/:slug', handle(async (req, res) => {
+  const item = await Category.findOne({ slug: req.params.slug, published: true }).lean();
+  if (!item) return res.status(404).json({ message: 'Category not found.' });
+  res.json({ item });
+}));
+publicRouter.get('/services', handle(async (_req, res) => res.json({ items: await Service.find({ published: true }).sort({ sortOrder: 1 }).lean() })));
+publicRouter.get('/settings', handle(async (_req, res) => {
+  const settings = await WebsiteSettings.findOne({ key: 'main' }).lean();
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.json({ settings: settings || {} });
+}));
+publicRouter.get('/advertisements', handle(async (req, res) => {
+  const now = new Date();
+  const filter = { status: { $in: ['active', 'scheduled'] }, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] };
+  if (req.query.placement) filter.placement = String(req.query.placement);
+  const items = await Advertisement.find(filter).sort({ priority: -1, createdAt: -1 }).lean();
+  res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+  res.json({ items });
+}));
+publicRouter.get('/tickers', handle(async (_req, res) => {
+  const now = new Date();
+  const items = await TickerMessage.find({ enabled: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).sort({ sortOrder: 1 }).lean();
+  res.json({ items });
+}));
+publicRouter.post('/enquiries', handle(async (req, res) => {
+  const data = validate(createSchema, req.body);
+  if (data.website) return res.status(202).json({ message: 'Enquiry received.' });
+  const duplicate = await Enquiry.findOne({ phone: data.phone, message: data.message, createdAt: { $gte: new Date(Date.now() - 45_000) } }).select('_id');
+  if (duplicate) return res.status(200).json({ message: 'Your enquiry has already been received.' });
+  const enquiry = await Enquiry.create({ name: data.name, phone: data.phone, email: data.email || undefined, product: data.product || '', message: data.message });
+  try { await sendEnquiryNotification(enquiry); } catch (error) { console.error('Enquiry email failed:', error.message); }
+  res.status(201).json({ message: 'Thank you. Your enquiry has been received.' });
+}));
+publicRouter.post('/orders/quote', handle(async (req, res) => {
+  const body = validate(z.object({
+    name: z.string().trim().min(1).max(100),
+    phone: z.string().trim().min(4).max(30),
+    email: z.string().trim().email().max(150).optional().or(z.literal('')),
+    note: z.string().trim().max(2000).optional(),
+    website: z.string().optional(),
+    items: z.array(z.object({ slug: z.string().trim().min(1).max(160), quantity: z.number().int().min(1).max(100) })).min(1).max(30)
+  }), req.body);
+  if (body.website) return res.status(202).json({ message: 'Request received.' });
+  const quantities = new Map();
+  for (const item of body.items) quantities.set(item.slug, Math.min(100, (quantities.get(item.slug) || 0) + item.quantity));
+  const products = await Product.find({ slug: { $in: [...quantities.keys()] }, status: 'published' }).select('name slug price priceOnRequest availability').lean();
+  if (products.length !== quantities.size) return res.status(400).json({ message: 'Some products are no longer available to add to a quote. Refresh your cart and try again.' });
+  if (products.some((product) => product.availability === 'unavailable')) return res.status(409).json({ message: 'One or more selected products are marked unavailable. Please update your cart.' });
+  const orderItems = products.map((product) => ({ product: product._id, slug: product.slug, name: product.name, quantity: quantities.get(product.slug), unitPrice: product.priceOnRequest ? null : product.price, priceOnRequest: product.priceOnRequest || product.price == null }));
+  const signature = orderItems.map((item) => `${item.slug}:${item.quantity}`).sort().join('|');
+  const recentOrders = await Order.find({ phone: body.phone, createdAt: { $gte: new Date(Date.now() - 60_000) } }).select('reference items').lean();
+  const duplicate = recentOrders.find((order) => order.items.map((item) => `${item.slug}:${item.quantity}`).sort().join('|') === signature);
+  if (duplicate) return res.status(200).json({ message: 'This quote request has already been received.', reference: duplicate.reference });
+  const order = await Order.create({
+    reference: `RG-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`,
+    customerName: body.name,
+    phone: body.phone,
+    email: body.email || undefined,
+    items: orderItems,
+    customerNote: body.note || ''
+  });
+  try { await sendOrderNotification(order); } catch (error) { console.error('Order quote notification failed:', error.message); }
+  res.status(201).json({ message: 'Your quote request has been received. Our team will contact you to confirm product details and prices.', reference: order.reference });
+}));
+publicRouter.post('/bookings', handle(async (req, res) => {
+  const body = validate(z.object({ name: z.string().trim().min(1).max(100), phone: z.string().trim().min(4).max(30), email: z.string().email().max(150).optional().or(z.literal('')), requestedDate: z.coerce.date(), message: z.string().max(1000).optional(), website: z.string().optional() }), req.body);
+  if (body.website) return res.status(202).json({ message: 'Request received.' });
+  const booking = await Booking.create({ ...body, email: body.email || undefined });
+  res.status(201).json({ message: 'Your booking request has been received. It is not confirmed until our team contacts you.', id: booking.id });
+}));
+publicRouter.post('/analytics/events', handle(async (req, res) => {
+  const event = validate(eventSchema, req.body);
+  const sessionId = String(req.get('x-analytics-session') || '').slice(0, 80);
+  await AnalyticsEvent.create({ ...event, sessionId, referrer: String(req.get('referer') || '').slice(0, 300) });
+  if (event.type === 'ad-impression' || event.type === 'ad-click') {
+    const update = event.type === 'ad-impression' ? { $inc: { impressions: 1 } } : { $inc: { clicks: 1 } };
+    await Advertisement.updateOne({ _id: event.resourceId }, update);
+  }
+  res.status(202).json({ accepted: true });
+}));
+
+adminRouter.get('/dashboard', handle(async (req, res) => {
+  const canViewReports = req.admin.role === 'super-admin' || req.admin.permissions.includes('reports.view');
+  const canViewEnquiries = req.admin.role === 'super-admin' || req.admin.permissions.includes('enquiries.view') || req.admin.permissions.includes('enquiries.manage');
+  const [products, activeProducts, featured, enquiries, newEnquiries, bookings, orders, ads, recentEnquiries, events, whatsappClicks, callClicks, payments] = await Promise.all([
+    Product.countDocuments({ status: { $ne: 'archived' } }), Product.countDocuments({ status: 'published' }), Product.countDocuments({ featured: true, status: 'published' }), canViewEnquiries ? Enquiry.countDocuments() : 0, canViewEnquiries ? Enquiry.countDocuments({ status: 'new' }) : 0, req.admin.role === 'super-admin' || req.admin.permissions.includes('bookings.manage') ? Booking.countDocuments() : 0, req.admin.role === 'super-admin' || req.admin.permissions.includes('orders.view') || req.admin.permissions.includes('orders.manage') ? Order.countDocuments() : 0, Advertisement.countDocuments({ status: 'active' }), canViewEnquiries ? Enquiry.find().sort({ createdAt: -1 }).limit(8).select('name phone product status createdAt').lean() : [], canViewReports ? AnalyticsEvent.countDocuments({ createdAt: { $gte: new Date(Date.now() - 30 * 86400000) } }) : 0, canViewReports ? AnalyticsEvent.countDocuments({ type: 'whatsapp-click' }) : 0, canViewReports ? AnalyticsEvent.countDocuments({ type: 'call-click' }) : 0, req.admin.role === 'super-admin' || req.admin.permissions.includes('payments.view') ? Payment.countDocuments() : 0
+  ]);
+  res.json({ counts: { products, activeProducts, featured, enquiries, newEnquiries, bookings, orders, ads, events30d: events, whatsappClicks, callClicks, payments, recentEnquiries } });
+}));
+
+function registerCrud(path, Model, permission, options = {}) {
+  const { publicFilter, populate = '', allowed = [], makeSlug = true, softDelete = false } = options;
+  adminRouter.get(path, authorize(permission.view || permission), handle(async (req, res) => {
+    const { page, limit } = paging(req); const filter = {};
+    if (req.query.status) filter.status = String(req.query.status);
+    if (req.query.q) filter.$or = [{ name: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }, { title: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }];
+    const [items, total] = await Promise.all([Model.find(filter).populate(populate).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Model.countDocuments(filter)]);
+    res.json(itemResponse(items, total, page, limit));
+  }));
+  adminRouter.post(path, authorize(permission.create || permission), handle(async (req, res) => {
+    const body = safeObject(req.body);
+    const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
+    for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
+    if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
+    if (Model === Product) {
+      for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
+      if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
+      values.priceOnRequest = parseBoolean(values.priceOnRequest); values.featured = parseBoolean(values.featured); if (values.price === '' || values.priceOnRequest) values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.category) values.category = String(values.category);
+    }
+    if (['published','enabled'].some((key) => key in values)) for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
+    if (values.priority !== undefined) values.priority = Number(values.priority) || 0;
+    if (values.sortOrder !== undefined) values.sortOrder = Number(values.sortOrder) || 0;
+    if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
+    const created = await Model.create({ ...values, ...(Model === Product ? { createdBy: req.admin._id, updatedBy: req.admin._id } : { createdBy: req.admin._id }) });
+    await AuditLog.create({ actor: req.admin._id, action: 'create', resource: path, resourceId: created.id, ip: req.ip });
+    res.status(201).json({ item: created });
+  }));
+  adminRouter.patch(`${path}/:id`, authorize(permission.edit || permission), handle(async (req, res) => {
+    const body = safeObject(req.body);
+    const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
+    for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
+    if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
+    if (Model === Product) {
+      for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
+      if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
+      values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
+    }
+    for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
+    for (const key of ['priority','sortOrder']) if (key in values) values[key] = Number(values[key]) || 0;
+    const item = await Model.findByIdAndUpdate(req.params.id, { $set: values }, { new: true, runValidators: true });
+    if (!item) return res.status(404).json({ message: 'Record not found.' });
+    await AuditLog.create({ actor: req.admin._id, action: 'update', resource: path, resourceId: item.id, ip: req.ip });
+    res.json({ item });
+  }));
+  adminRouter.delete(`${path}/:id`, authorize(permission.delete || permission), handle(async (req, res) => {
+    if (Model === Category && await Product.exists({ category: req.params.id, status: { $ne: 'archived' } })) return res.status(409).json({ message: 'This category is still assigned to products. Reassign or archive those products before deleting it.' });
+    const item = softDelete ? await Model.findByIdAndUpdate(req.params.id, { $set: { status: 'archived' } }, { new: true }) : await Model.findByIdAndDelete(req.params.id);
+    if (!item) return res.status(404).json({ message: 'Record not found.' });
+    await AuditLog.create({ actor: req.admin._id, action: softDelete ? 'archive' : 'delete', resource: path, resourceId: item.id, ip: req.ip });
+    res.status(204).end();
+  }));
+}
+
+registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','shortDescription','description','specifications','price','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
+registerCrud('/categories', Category, { view: 'categories.manage', create: 'categories.manage', edit: 'categories.manage', delete: 'categories.manage' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription'] });
+registerCrud('/advertisements', Advertisement, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['title','description','desktopImage','mobileImage','buttonText','destinationUrl','placement','priority','status','startsAt','endsAt'] });
+registerCrud('/tickers', TickerMessage, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['text','url','enabled','startsAt','endsAt','backgroundColor','textColor','speedSeconds','sortOrder'] });
+registerCrud('/services', Service, { view: 'settings.manage', create: 'settings.manage', edit: 'settings.manage', delete: 'settings.manage' }, { makeSlug: false, allowed: ['title','description','published','sortOrder'] });
+
+adminRouter.get('/enquiries', authorize('enquiries.view'), handle(async (req, res) => {
+  const { page, limit } = paging(req); const filter = req.query.status ? { status: String(req.query.status) } : {};
+  const [items,total] = await Promise.all([Enquiry.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),Enquiry.countDocuments(filter)]); res.json(itemResponse(items,total,page,limit));
+}));
+adminRouter.patch('/enquiries/:id', authorize('enquiries.manage'), handle(async (req, res) => {
+  const body = validate(z.object({ status: z.enum(['new','contacted','resolved','archived']).optional(), internalNotes: z.string().max(4000).optional() }), req.body);
+  const item = await Enquiry.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }); if (!item) return res.status(404).json({ message: 'Enquiry not found.' }); await AuditLog.create({ actor: req.admin._id, action: 'update', resource: 'enquiries', resourceId: item.id, ip: req.ip }); res.json({ item });
+}));
+adminRouter.get('/bookings', authorize('bookings.manage'), handle(async (_req, res) => res.json({ items: await Booking.find().sort({ createdAt: -1 }).limit(100).lean() })));
+adminRouter.patch('/bookings/:id', authorize('bookings.manage'), handle(async (req, res) => {
+  const body = validate(z.object({ status: z.enum(['new','confirmed','declined','rescheduled','completed']).optional(), requestedDate: z.coerce.date().optional(), internalNotes: z.string().max(4000).optional() }), req.body); const item = await Booking.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true }); if (!item) return res.status(404).json({ message: 'Booking not found.' }); res.json({ item });
+}));
+adminRouter.get('/orders', authorize('orders.view'), handle(async (req, res) => {
+  const { page, limit } = paging(req);
+  const filter = req.query.status ? { status: String(req.query.status) } : {};
+  const [items, total] = await Promise.all([Order.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Order.countDocuments(filter)]);
+  res.json(itemResponse(items, total, page, limit));
+}));
+adminRouter.patch('/orders/:id', authorize('orders.manage'), handle(async (req, res) => {
+  const body = validate(z.object({ status: z.enum(['new','contacted','quoted','confirmed','completed','cancelled','archived']).optional(), internalNotes: z.string().max(4000).optional() }), req.body);
+  const item = await Order.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true });
+  if (!item) return res.status(404).json({ message: 'Order request not found.' });
+  await AuditLog.create({ actor: req.admin._id, action: 'update', resource: 'orders', resourceId: item.id, ip: req.ip });
+  res.json({ item });
+}));
+adminRouter.get('/settings', authorize('settings.manage'), handle(async (_req, res) => res.json({ settings: await WebsiteSettings.findOne({ key: 'main' }).lean() || {} })));
+adminRouter.patch('/settings', authorize('settings.manage'), handle(async (req, res) => {
+  const allowed = ['businessName','logoUrl','phone','localPhone','whatsapp','email','address','googleMapsUrl','hours','paymentPlan','homePage','deliveryText','theme','sections'];
+  const values = Object.fromEntries(Object.entries(safeObject(req.body)).filter(([key]) => allowed.includes(key)));
+  if (values.email && !z.string().email().safeParse(values.email).success) return res.status(400).json({ message: 'Enter a valid email address.' });
+  if (values.whatsapp && !/^\d{8,15}$/.test(values.whatsapp)) return res.status(400).json({ message: 'WhatsApp must be an international number using digits only.' });
+  if (values.phone && !/^\+?[0-9][0-9\s()-]{6,24}$/.test(values.phone)) return res.status(400).json({ message: 'Enter a valid international telephone number.' });
+  if (values.googleMapsUrl && (!safePublicUrl(values.googleMapsUrl) || !values.googleMapsUrl.startsWith('https://'))) return res.status(400).json({ message: 'Google Maps URL must use HTTPS.' });
+  if (values.homePage !== undefined) {
+    const allowedHomeKeys = new Set(['headline','introduction','primaryButton','primaryUrl','secondaryButton','secondaryUrl']);
+    if (!values.homePage || typeof values.homePage !== 'object' || Array.isArray(values.homePage) || Object.entries(values.homePage).some(([key,value]) => !allowedHomeKeys.has(key) || typeof value !== 'string' || value.length > 600 || (['primaryUrl','secondaryUrl'].includes(key) && !safePublicUrl(value)))) return res.status(400).json({ message: 'Homepage copy or CTA destination is invalid.' });
+  }
+  if (values.theme !== undefined) {
+    const allowedThemeKeys = new Set(['background','surface','gold','orange','text','muted']);
+    if (!values.theme || typeof values.theme !== 'object' || Array.isArray(values.theme) || Object.entries(values.theme).some(([key, color]) => !allowedThemeKeys.has(key) || typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color))) return res.status(400).json({ message: 'Theme colors must be six-digit hex values for supported brand color keys.' });
+  }
+  const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: values, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
+  await AuditLog.create({ actor: req.admin._id, action: 'update', resource: 'settings', ip: req.ip }); res.json({ settings });
+}));
+adminRouter.get('/analytics', authorize('reports.view'), handle(async (req, res) => {
+  const since = new Date(Date.now() - Math.min(Number(req.query.days) || 30, 365) * 86400000);
+  const items = await AnalyticsEvent.aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$type', count: { $sum: 1 } } }, { $sort: { count: -1 } }]); res.json({ items });
+}));
+adminRouter.get('/audit-logs', authorize('users.manage'), handle(async (req, res) => { const { page, limit } = paging(req); const items = await AuditLog.find().populate('actor','name email').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(); res.json({ items }); }));
+adminRouter.get('/payments', authorize('payments.view'), handle(async (req, res) => { const { page, limit } = paging(req); const [items,total] = await Promise.all([Payment.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Payment.countDocuments()]); res.json(itemResponse(items,total,page,limit)); }));
+adminRouter.get('/users', authorize('users.manage'), handle(async (_req, res) => res.json({ items: await AdminUser.find().select('-passwordHash').lean() })));
+adminRouter.post('/users/invitations', authorize('users.manage'), handle(async (req, res) => {
+  if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only a Super Administrator can invite staff.' });
+  const body = validate(z.object({ name: z.string().trim().min(1).max(100), email: z.string().email().max(150), role: z.enum(['administrator','product-manager','marketing-manager','enquiry-manager']).default('administrator'), permissions: z.array(z.string()).max(permissionNames.size).default([]) }), req.body);
+  const email = body.email.toLowerCase();
+  if (await AdminUser.exists({ email })) return res.status(409).json({ message: 'An administrator already uses this email address.' });
+  if (body.permissions.some((permission) => !permissionNames.has(permission))) return res.status(400).json({ message: 'One or more permissions are not supported.' });
+  await AdminInvite.deleteMany({ email });
+  const token = randomBytes(32).toString('hex');
+  const invite = await AdminInvite.create({ ...body, email, permissions: [...new Set(body.permissions)], tokenHash: tokenHash(token), expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000), invitedBy: req.admin._id });
+  const inviteUrl = `${process.env.FRONTEND_ORIGIN || 'http://localhost:5173'}/admin/accept-invitation?token=${encodeURIComponent(token)}`;
+  try { await sendAdminMessage({ to: email, subject: 'Invitation to Rashid Golo Beauty Company administration', text: `Hello ${body.name},\n\nYou have been invited to the Rashid Golo Beauty Company administration dashboard. Accept within 48 hours using this secure one-time link:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.` }); }
+  catch (error) { await invite.deleteOne(); return res.status(503).json({ message: `Invitation was not sent. Check SMTP configuration. ${error.message}` }); }
+  await AuditLog.create({ actor: req.admin._id, action: 'invite', resource: 'users', resourceId: invite.id, ip: req.ip });
+  res.status(201).json({ message: 'Invitation email sent. The link expires in 48 hours.' });
+}));
+adminRouter.patch('/users/:id', authorize('users.manage'), handle(async (req, res) => {
+  if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only a Super Administrator can change staff access.' });
+  const body = validate(z.object({ role: z.enum(['super-admin','administrator','product-manager','marketing-manager','enquiry-manager']).optional(), permissions: z.array(z.string()).max(permissionNames.size).optional(), active: z.boolean().optional() }), req.body);
+  if (body.permissions?.some((permission) => !permissionNames.has(permission))) return res.status(400).json({ message: 'One or more permissions are not supported.' });
+  const target = await AdminUser.findById(req.params.id);
+  if (!target) return res.status(404).json({ message: 'Administrator not found.' });
+  if (target.id === req.admin.id && (body.active === false || (body.role && body.role !== 'super-admin'))) return res.status(400).json({ message: 'You cannot deactivate or demote your own Super Administrator account.' });
+  const removesSuperAdmin = target.role === 'super-admin' && target.active && ((body.active === false) || (body.role && body.role !== 'super-admin'));
+  if (removesSuperAdmin && await AdminUser.countDocuments({ role: 'super-admin', active: true }) <= 1) return res.status(400).json({ message: 'The last active Super Administrator cannot be removed.' });
+  if (body.permissions) body.permissions = [...new Set(body.permissions)];
+  Object.assign(target, body);
+  await target.save();
+  await AuditLog.create({ actor: req.admin._id, action: 'update-access', resource: 'users', resourceId: target.id, ip: req.ip });
+  res.json({ user: { id: target.id, name: target.name, email: target.email, role: target.role, permissions: target.permissions, active: target.active } });
+}));
+adminRouter.get('/roles', authorize('users.manage'), (_req, res) => res.json({ items: [
+  { name: 'super-admin', permissions: ['*'] },
+  { name: 'product-manager', permissions: ['products.view','products.create','products.edit','categories.manage','media.manage'] },
+  { name: 'marketing-manager', permissions: ['ads.view','ads.create','ads.edit','ads.delete','reports.view'] },
+  { name: 'enquiry-manager', permissions: ['enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage'] },
+  { name: 'administrator', permissions: [] }
+] }));
+
+adminRouter.get('/media', authorize('media.manage'), handle(async (req, res) => {
+  const { page, limit } = paging(req);
+  const [items, total] = await Promise.all([MediaAsset.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), MediaAsset.countDocuments()]);
+  res.json(itemResponse(items, total, page, limit));
+}));
+adminRouter.post('/media', authorize('media.manage'), imageUpload.array('images', 8), handle(async (req, res) => {
+  if (!req.files?.length) return res.status(400).json({ message: 'Choose one or more JPG, PNG, WebP or AVIF images (maximum 6 MB each).' });
+  const alt = String(req.body.alt || '').slice(0, 200);
+  const uploaded = [];
+  for (const file of req.files) {
+    const cloud = await uploadImage(file.buffer, `${Date.now()}-${slugify(file.originalname).slice(0, 70)}`);
+    const asset = await MediaAsset.create({ url: cloud.secure_url, publicId: cloud.public_id, alt, mimeType: file.mimetype, bytes: cloud.bytes, uploadedBy: req.admin._id });
+    uploaded.push(asset);
+  }
+  res.status(201).json({ items: uploaded });
+}));
+adminRouter.patch('/media/:id', authorize('media.manage'), handle(async (req, res) => {
+  const body = validate(z.object({ alt: z.string().max(200) }), req.body);
+  const item = await MediaAsset.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true });
+  if (!item) return res.status(404).json({ message: 'Media asset not found.' });
+  res.json({ item });
+}));
+adminRouter.delete('/media/:id', authorize('media.manage'), handle(async (req, res) => {
+  const item = await MediaAsset.findById(req.params.id);
+  if (!item) return res.status(404).json({ message: 'Media asset not found.' });
+  const [productUse, categoryUse, adUse] = await Promise.all([
+    Product.exists({ 'images.url': item.url }), Category.exists({ 'image.url': item.url }), Advertisement.exists({ $or: [{ desktopImage: item.url }, { mobileImage: item.url }] })
+  ]);
+  if (productUse || categoryUse || adUse) return res.status(409).json({ message: 'This image is in use. Replace or remove it from products, categories, and advertisements first.' });
+  if (item.publicId) await getCloudinary().uploader.destroy(item.publicId, { resource_type: 'image' });
+  await item.deleteOne();
+  res.status(204).end();
+}));
+
+router.use(publicRouter);
+router.use('/admin', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, authenticate, adminRouter);
+export default router;

@@ -1,0 +1,31 @@
+import mongoose from 'mongoose';
+
+const imageSchema = new mongoose.Schema({
+  url: { type: String, required: true },
+  alt: { type: String, default: '' },
+  isPrimary: { type: Boolean, default: false }
+}, { _id: false });
+
+const productSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 160 },
+  slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
+  shortDescription: { type: String, default: '', maxlength: 240 },
+  description: { type: String, default: '', maxlength: 8000 },
+  specifications: { type: mongoose.Schema.Types.Mixed, default: {} },
+  price: { type: Number, min: 0, default: null },
+  priceOnRequest: { type: Boolean, default: true },
+  images: { type: [imageSchema], default: [] },
+  availability: { type: String, enum: ['unknown', 'available', 'unavailable'], default: 'unknown' },
+  featured: { type: Boolean, default: false },
+  status: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft', index: true },
+  seoTitle: { type: String, maxlength: 70, default: '' },
+  seoDescription: { type: String, maxlength: 160, default: '' },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminUser' },
+  updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminUser' }
+}, { timestamps: true });
+
+productSchema.index({ status: 1, featured: -1, createdAt: -1 });
+productSchema.index({ name: 'text', shortDescription: 'text', description: 'text' });
+
+export default mongoose.model('Product', productSchema);
