@@ -14,6 +14,7 @@ const productSchema = new mongoose.Schema({
   description: { type: String, default: '', maxlength: 8000 },
   specifications: { type: mongoose.Schema.Types.Mixed, default: {} },
   price: { type: Number, min: 0, default: null },
+  originalPrice: { type: Number, min: 0, default: null },
   priceOnRequest: { type: Boolean, default: true },
   images: { type: [imageSchema], default: [] },
   availability: { type: String, enum: ['unknown', 'available', 'unavailable'], default: 'unknown' },
