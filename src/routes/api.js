@@ -24,7 +24,7 @@ import { authenticate, authorize, permissionsForRole } from '../middleware/auth.
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
 
-import customerRouter from './customer.js';
+import customerRouter, { optionalCustomer } from './customer.js';
 const router = Router();
 router.use('/customer', customerRouter);
 const publicRouter = Router();
@@ -161,7 +161,7 @@ publicRouter.post('/enquiries', handle(async (req, res) => {
   try { await sendEnquiryNotification(enquiry); } catch (error) { console.error('Enquiry email failed:', error.message); }
   res.status(201).json({ message: 'Thank you. Your enquiry has been received.' });
 }));
-publicRouter.post('/orders/quote', handle(async (req, res) => {
+publicRouter.post('/orders/quote', optionalCustomer, handle(async (req, res) => {
   const body = validate(z.object({
     name: z.string().trim().min(1).max(100),
     phone: z.string().trim().min(4).max(30),
@@ -181,7 +181,7 @@ publicRouter.post('/orders/quote', handle(async (req, res) => {
   const recentOrders = await Order.find({ phone: body.phone, createdAt: { $gte: new Date(Date.now() - 60_000) } }).select('reference items').lean();
   const duplicate = recentOrders.find((order) => order.items.map((item) => `${item.slug}:${item.quantity}`).sort().join('|') === signature);
   if (duplicate) return res.status(200).json({ message: 'This quote request has already been received.', reference: duplicate.reference });
-  const order = await Order.create({
+  const order = await Order.create({ customer: req.customer?._id,
     reference: `RG-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`,
     customerName: body.name,
     phone: body.phone,
