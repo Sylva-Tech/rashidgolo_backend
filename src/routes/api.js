@@ -24,7 +24,9 @@ import { authenticate, authorize, permissionsForRole } from '../middleware/auth.
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
 
+import customerRouter from './customer.js';
 const router = Router();
+router.use('/customer', customerRouter);
 const publicRouter = Router();
 const adminRouter = Router();
 const slugify = (value) => String(value || '').trim().toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
