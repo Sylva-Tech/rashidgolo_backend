@@ -10,6 +10,7 @@ const orderItemSchema = new mongoose.Schema({
 }, { _id: false });
 
 const orderSchema = new mongoose.Schema({
+  customer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', index: true },
   reference: { type: String, required: true, unique: true, index: true },
   customerName: { type: String, required: true, trim: true, maxlength: 100 },
   phone: { type: String, required: true, trim: true, maxlength: 30 },
