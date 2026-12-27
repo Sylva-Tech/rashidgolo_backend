@@ -235,6 +235,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product) {
       for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
       if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
+      if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
       values.priceOnRequest = parseBoolean(values.priceOnRequest); values.featured = parseBoolean(values.featured); if (values.price === '' || values.priceOnRequest) values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.category) values.category = String(values.category);
     }
     if (['published','enabled'].some((key) => key in values)) for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
@@ -253,6 +254,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product) {
       for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
       if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
+      if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
       values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
     }
     for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
@@ -271,7 +273,7 @@ function registerCrud(path, Model, permission, options = {}) {
   }));
 }
 
-registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','shortDescription','description','specifications','price','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
+registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','shortDescription','description','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
 registerCrud('/categories', Category, { view: 'categories.manage', create: 'categories.manage', edit: 'categories.manage', delete: 'categories.manage' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription'] });
 registerCrud('/advertisements', Advertisement, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['title','description','desktopImage','mobileImage','buttonText','destinationUrl','placement','priority','status','startsAt','endsAt'] });
 registerCrud('/tickers', TickerMessage, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['text','url','enabled','startsAt','endsAt','backgroundColor','textColor','speedSeconds','sortOrder'] });
