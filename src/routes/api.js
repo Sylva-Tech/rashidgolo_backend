@@ -24,7 +24,7 @@ import { authenticate, authorize, permissionsForRole } from '../middleware/auth.
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
 
-import customerRouter, { optionalCustomer } from './customer.js';
+import customerRouter, { optionalCustomer, Customer } from './customer.js';
 const router = Router();
 router.use('/customer', customerRouter);
 const publicRouter = Router();
@@ -62,15 +62,46 @@ function itemResponse(items, total, page, limit) {
 // Authentication with httpOnly cookie; secure cookie flags are enabled in production.
 publicRouter.post('/auth/login', handle(async (req, res) => {
   const body = validate(z.object({ email: z.string().email().max(150), password: z.string().min(1).max(200) }), req.body);
-  const user = await AdminUser.findOne({ email: body.email.toLowerCase(), active: true }).select('+passwordHash');
-  if (!user || !(await argon2.verify(user.passwordHash, body.password))) return res.status(401).json({ message: 'Email or password is incorrect.' });
-  user.lastLoginAt = new Date();
-  await user.save();
-  const token = jwt.sign({ sub: user.id, sv: user.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '8h', issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
-  res.cookie('admin_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', maxAge: 8 * 60 * 60 * 1000, path: '/' });
-  res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, permissions: [...new Set([...permissionsForRole(user.role), ...user.permissions])] } });
+  const email = body.email.toLowerCase();
+  const staff = await AdminUser.findOne({ email, active: true }).select('+passwordHash');
+  if (staff && await argon2.verify(staff.passwordHash, body.password)) {
+    staff.lastLoginAt = new Date(); await staff.save();
+    const token = jwt.sign({ sub: staff.id, sv: staff.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '8h', issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
+    res.cookie('admin_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', maxAge: 8 * 60 * 60 * 1000, path: '/' });
+    await AuditLog.create({ actor: staff._id, action: 'login', resource: 'authentication', ip: req.ip });
+    return res.json({ user: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, permissions: [...new Set([...permissionsForRole(staff.role), ...staff.permissions])] } });
+  }
+  const customer = await Customer.findOne({ email }).select('+passwordHash');
+  if (!customer || !await argon2.verify(customer.passwordHash, body.password)) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  const token = jwt.sign({ sub: customer.id, sv: customer.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
+  res.cookie('customer_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', maxAge: 7 * 24 * 60 * 60 * 1000, path: '/' });
+  return res.json({ user: { id: customer.id, name: customer.name, email: customer.email, phone: customer.phone, role: 'customer' } });
 }));
-publicRouter.post('/auth/logout', authenticate, handle(async (req, res) => { await AdminUser.updateOne({ _id: req.admin._id }, { $inc: { sessionVersion: 1 } }); res.clearCookie('admin_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', path: '/' }); res.status(204).end(); }));
+publicRouter.get('/auth/session', handle(async (req, res) => {
+  const adminToken = req.cookies?.admin_session;
+  if (adminToken) try {
+    const payload = jwt.verify(adminToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
+    const staff = await AdminUser.findById(payload.sub).select('name email role permissions active sessionVersion');
+    if (staff?.active && payload.sv === (staff.sessionVersion || 0)) return res.json({ user: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, permissions: [...new Set([...permissionsForRole(staff.role), ...staff.permissions])] } });
+  } catch {}
+  const customerToken = req.cookies?.customer_session;
+  if (customerToken) try {
+    const payload = jwt.verify(customerToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
+    const customer = await Customer.findById(payload.sub);
+    if (customer && payload.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, email: customer.email, phone: customer.phone, role: 'customer' } });
+  } catch {}
+  return res.status(401).json({ message: 'Please sign in.' });
+}));
+publicRouter.post('/auth/logout', handle(async (req, res) => {
+  const adminToken = req.cookies?.admin_session;
+  if (adminToken) try { const p = jwt.verify(adminToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' }); await AdminUser.updateOne({ _id: p.sub, sessionVersion: p.sv }, { $inc: { sessionVersion: 1 } }); } catch {}
+  const customerToken = req.cookies?.customer_session;
+  if (customerToken) try { const p = jwt.verify(customerToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' }); await Customer.updateOne({ _id: p.sub, sessionVersion: p.sv }, { $inc: { sessionVersion: 1 } }); } catch {}
+  const secure = process.env.NODE_ENV === 'production';
+  res.clearCookie('admin_session', { httpOnly: true, secure, sameSite: 'none', path: '/' });
+  res.clearCookie('customer_session', { httpOnly: true, secure, sameSite: secure ? 'none' : 'lax', path: '/' }); res.status(204).end();
+}));
+
 publicRouter.get('/auth/me', authenticate, (req, res) => res.json({ user: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, permissions: [...new Set([...permissionsForRole(req.admin.role), ...req.admin.permissions])] } }));
 publicRouter.post('/auth/accept-invitation', handle(async (req, res) => {
   const body = validate(z.object({ token: z.string().min(32).max(200), password: z.string().min(14).max(200) }), req.body);
