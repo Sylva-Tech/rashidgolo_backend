@@ -155,7 +155,7 @@ publicRouter.get('/products/:slug', handle(async (req, res) => {
   res.json({ item });
 }));
 publicRouter.get('/categories', handle(async (_req, res) => {
-  const items = await Category.find({ published: true }).sort({ sortOrder: 1, name: 1 }).lean();
+  const now = new Date(); const items = await Category.find({ published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).sort({ sortOrder: 1, name: 1 }).lean();
   res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   res.json({ items });
 }));
@@ -305,7 +305,7 @@ function registerCrud(path, Model, permission, options = {}) {
 }
 
 registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','brand','code','keyFeatures','shortDescription','description','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
-registerCrud('/categories', Category, { view: 'home.categories.view', create: 'home.categories.edit', edit: 'home.categories.edit', delete: 'home.categories.edit' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription'] });
+registerCrud('/categories', Category, { view: 'home.categories.view', create: 'home.categories.edit', edit: 'home.categories.edit', delete: 'home.categories.edit' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription','startsAt','endsAt'] });
 registerCrud('/advertisements', Advertisement, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['title','description','desktopImage','mobileImage','buttonText','destinationUrl','placement','priority','status','startsAt','endsAt'] });
 registerCrud('/tickers', TickerMessage, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['text','url','enabled','startsAt','endsAt','backgroundColor','textColor','speedSeconds','sortOrder'] });
 registerCrud('/services', Service, { view: 'settings.manage', create: 'settings.manage', edit: 'settings.manage', delete: 'settings.manage' }, { makeSlug: false, allowed: ['title','description','published','sortOrder'] });
@@ -382,6 +382,8 @@ adminRouter.patch('/home-panels/:panel', handle(async (req, res) => {
     enabled: z.boolean().optional(),
     productIds: z.array(z.string().max(64)).max(100).optional(),
     categoryIds: z.array(z.string().max(64)).max(100).optional(),
+    startsAt: z.string().datetime().nullable().optional(),
+    endsAt: z.string().datetime().nullable().optional(),
     intervalMs: z.number().int().min(3000).max(60000).optional(),
     sortOrder: z.number().int().min(0).max(100).optional()
   }).strict(), req.body);
