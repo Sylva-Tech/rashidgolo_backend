@@ -434,5 +434,5 @@ adminRouter.delete('/media/:id', authorize('media.manage'), handle(async (req, r
 }));
 
 router.use(publicRouter);
-router.use('/admin', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, authenticate, adminRouter);
+router.use('/admin', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, authenticate, (req, res, next) => { if (['POST','PATCH','PUT','DELETE'].includes(req.method)) { res.on('finish', () => { if (res.statusCode < 400) AuditLog.create({ actor: req.admin._id, action: `admin:${req.method.toLowerCase()}`, resource: req.path.slice(1, 120), ip: req.ip }).catch((error) => console.error('Audit log write failed:', error.message)); }); } next(); }, adminRouter);
 export default router;
