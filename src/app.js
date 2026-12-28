@@ -11,7 +11,8 @@ const app = express();
 
 const origins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
   .split(',')
-  .map((origin) => origin.trim());
+  .map((origin) => origin.trim()).filter(Boolean);
+const allowedOrigins = new Set([...origins, 'https://rashidgolo-frontend.rashidgolo44.workers.dev', 'http://localhost:5173', 'http://localhost:5175']);
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -31,8 +32,8 @@ app.use(helmet({
 
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || origins.includes(origin)) return callback(null, true);
-    callback(new Error('Origin is not allowed by CORS.'));
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    const error = new Error('Origin is not allowed by CORS.'); error.status = 403; callback(error);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
