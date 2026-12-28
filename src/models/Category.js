@@ -6,6 +6,8 @@ const categorySchema = new mongoose.Schema({
   description: { type: String, default: '', maxlength: 500 },
   image: { url: { type: String, default: '' }, alt: { type: String, default: '' } },
   sortOrder: { type: Number, default: 0 },
+  startsAt: { type: Date, default: null },
+  endsAt: { type: Date, default: null },
   published: { type: Boolean, default: true },
   seoTitle: { type: String, default: '' },
   seoDescription: { type: String, default: '' }
