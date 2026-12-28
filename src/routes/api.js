@@ -361,33 +361,35 @@ const HOME_PANEL_PERMISSIONS = {
   shopPlanner: { view: 'home.planner.view', edit: 'home.planner.edit' },
   categories: { view: 'home.categories.view', edit: 'home.categories.edit' }
 };
-adminRouter.get('/home-panels/:panel', handle(async (req, res, next) => {
+function requirePanelPermission(req, res, permission) {
+  const granted = new Set([...(permissionsForRole(req.admin?.role) || []), ...(req.admin?.permissions || [])]);
+  if (granted.has('*') || granted.has(permission)) return true;
+  res.status(403).json({ message: 'You do not have permission to access this homepage section.' });
+  return false;
+}
+adminRouter.get('/home-panels/:panel', handle(async (req, res) => {
   const permissions = HOME_PANEL_PERMISSIONS[req.params.panel];
   if (!permissions) return res.status(404).json({ message: 'Homepage panel not found.' });
-  return authorize(permissions.view)(req, res, async () => {
-    const settings = await WebsiteSettings.findOne({ key: 'main' }).lean();
-    const config = settings?.homePanels?.[req.params.panel] || {};
-    res.json({ panel: req.params.panel, config });
-  });
+  if (!requirePanelPermission(req, res, permissions.view)) return;
+  const settings = await WebsiteSettings.findOne({ key: 'main' }).lean();
+  res.json({ panel: req.params.panel, config: settings?.homePanels?.[req.params.panel] || {} });
 }));
-adminRouter.patch('/home-panels/:panel', handle(async (req, res, next) => {
+adminRouter.patch('/home-panels/:panel', handle(async (req, res) => {
   const permissions = HOME_PANEL_PERMISSIONS[req.params.panel];
   if (!permissions) return res.status(404).json({ message: 'Homepage panel not found.' });
-  return authorize(permissions.edit)(req, res, async () => {
-    const body = validate(z.object({
-      enabled: z.boolean().optional(),
-      productIds: z.array(z.string().max(64)).max(100).optional(),
-      categoryIds: z.array(z.string().max(64)).max(100).optional(),
-      intervalMs: z.number().int().min(3000).max(60000).optional(),
-      sortOrder: z.number().int().min(0).max(100).optional()
-    }).strict(), req.body);
-    const key = 'homePanels.' + req.params.panel;
-    const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: { [key]: body }, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
-    await AuditLog.create({ actor: req.admin._id, action: 'update-home-panel', resource: req.params.panel, ip: req.ip });
-    res.json({ panel: req.params.panel, config: settings.homePanels?.[req.params.panel] || body });
-  });
+  if (!requirePanelPermission(req, res, permissions.edit)) return;
+  const body = validate(z.object({
+    enabled: z.boolean().optional(),
+    productIds: z.array(z.string().max(64)).max(100).optional(),
+    categoryIds: z.array(z.string().max(64)).max(100).optional(),
+    intervalMs: z.number().int().min(3000).max(60000).optional(),
+    sortOrder: z.number().int().min(0).max(100).optional()
+  }).strict(), req.body);
+  const key = 'homePanels.' + req.params.panel;
+  const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: { [key]: body }, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
+  await AuditLog.create({ actor: req.admin._id, action: 'update-home-panel', resource: req.params.panel, ip: req.ip });
+  res.json({ panel: req.params.panel, config: settings.homePanels?.[req.params.panel] || body });
 }));
-
 adminRouter.get('/analytics', authorize('reports.view'), handle(async (req, res) => {
   const since = new Date(Date.now() - Math.min(Number(req.query.days) || 30, 365) * 86400000);
   const items = await AnalyticsEvent.aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$type', count: { $sum: 1 } } }, { $sort: { count: -1 } }]); res.json({ items });
