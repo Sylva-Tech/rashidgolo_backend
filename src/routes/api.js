@@ -97,8 +97,9 @@ publicRouter.post('/auth/logout', handle(async (req, res) => {
   if (adminToken) try { const p = jwt.verify(adminToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' }); await AdminUser.updateOne({ _id: p.sub, sessionVersion: p.sv }, { $inc: { sessionVersion: 1 } }); } catch {}
   const customerToken = req.cookies?.customer_session;
   if (customerToken) try { const p = jwt.verify(customerToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' }); await Customer.updateOne({ _id: p.sub, sessionVersion: p.sv }, { $inc: { sessionVersion: 1 } }); } catch {}
-  const common = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', path: '/' };
-  res.clearCookie('admin_session', common); res.clearCookie('customer_session', common); res.status(204).end();
+  const secure = process.env.NODE_ENV === 'production';
+  res.clearCookie('admin_session', { httpOnly: true, secure, sameSite: 'none', path: '/' });
+  res.clearCookie('customer_session', { httpOnly: true, secure, sameSite: secure ? 'none' : 'lax', path: '/' }); res.status(204).end();
 }));
 
 publicRouter.get('/auth/me', authenticate, (req, res) => res.json({ user: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, permissions: [...new Set([...permissionsForRole(req.admin.role), ...req.admin.permissions])] } }));
