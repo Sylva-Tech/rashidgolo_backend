@@ -273,7 +273,7 @@ function registerCrud(path, Model, permission, options = {}) {
   }));
 }
 
-registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','brand','shortDescription','description','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
+registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','brand','code','keyFeatures','shortDescription','description','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
 registerCrud('/categories', Category, { view: 'categories.manage', create: 'categories.manage', edit: 'categories.manage', delete: 'categories.manage' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription'] });
 registerCrud('/advertisements', Advertisement, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['title','description','desktopImage','mobileImage','buttonText','destinationUrl','placement','priority','status','startsAt','endsAt'] });
 registerCrud('/tickers', TickerMessage, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['text','url','enabled','startsAt','endsAt','backgroundColor','textColor','speedSeconds','sortOrder'] });
