@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { uploadImage } from '../services/cloudinary.js';
 const router=Router();
 const address=z.object({label:z.string().trim().max(60).default('Home'),name:z.string().trim().min(1).max(100),phone:z.string().trim().min(4).max(30),location:z.string().trim().min(1).max(200)});
-const profile=z.object({name:z.string().trim().min(1).max(100),username:z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9._-]+$/,'Username may contain letters, numbers, dots, underscores and hyphens').optional(),phone:z.string().trim().min(4).max(30)});
+const profile=z.object({name:z.string().trim().min(1).max(100),username:z.preprocess(v=>v===''?undefined:v,z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9._-]+$/,'Username may contain letters, numbers, dots, underscores and hyphens').optional()),phone:z.string().trim().min(4).max(30)});
 const credentials=z.object({email:z.string().trim().email().max(150),password:z.string().min(12).max(200)});
 const schema=new mongoose.Schema({name:{type:String,required:true},username:{type:String,lowercase:true,trim:true,sparse:true,unique:true},email:{type:String,required:true,unique:true,lowercase:true},phone:{type:String,required:true},avatarUrl:{type:String,default:''},passwordHash:{type:String,required:true,select:false},addresses:[{label:String,name:String,phone:String,location:String}],sessionVersion:{type:Number,default:0}},{timestamps:true});
 export const Customer=mongoose.models.Customer || mongoose.model('Customer',schema);
