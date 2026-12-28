@@ -432,8 +432,8 @@ adminRouter.patch('/users/:id', authorize('users.manage'), handle(async (req, re
 }));
 adminRouter.get('/roles', authorize('users.manage'), (_req, res) => res.json({ items: [
   { name: 'super-admin', permissions: ['*'] },
-  { name: 'product-manager', permissions: ['products.view','products.create','products.edit','categories.manage','media.manage'] },
-  { name: 'marketing-manager', permissions: ['ads.view','ads.create','ads.edit','ads.delete','reports.view'] },
+  { name: 'product-manager', permissions: ['products.view','products.create','products.edit','home.categories.view','home.categories.edit','media.manage'] },
+  { name: 'marketing-manager', permissions: ['ads.view','ads.create','ads.edit','ads.delete','home.live.view','home.live.edit','home.flip.view','home.flip.edit','home.planner.view','home.planner.edit','reports.view'] },
   { name: 'enquiry-manager', permissions: ['enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage'] },
   { name: 'administrator', permissions: [] }
 ] }));
