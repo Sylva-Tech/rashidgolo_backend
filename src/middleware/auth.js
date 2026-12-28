@@ -3,7 +3,7 @@ import AdminUser from '../models/AdminUser.js';
 
 const rolePermissions = {
   'super-admin': ['*'],
-  'product-manager': ['products.view', 'products.create', 'products.edit', 'categories.manage', 'media.manage'],
+  'product-manager': ['products.view', 'products.create', 'products.edit', 'media.manage'],
   'marketing-manager': ['ads.view', 'ads.create', 'ads.edit', 'ads.delete', 'reports.view'],
   'enquiry-manager': ['enquiries.view', 'enquiries.manage', 'bookings.manage', 'orders.view', 'orders.manage'],
   administrator: []
@@ -26,7 +26,9 @@ export async function authenticate(req, res, next) {
 export function authorize(permission) {
   return (req, res, next) => {
     const granted = new Set([...(rolePermissions[req.admin?.role] || []), ...(req.admin?.permissions || [])]);
-    if (granted.has('*') || granted.has(permission)) return next();
+    const impliedEdit = permission.endsWith('.view') ? permission.slice(0, -5) + '.edit' : null;
+    const legacyCategoryGrant = permission.startsWith('home.categories.') && granted.has('categories.manage');
+    if (granted.has('*') || granted.has(permission) || (impliedEdit && granted.has(impliedEdit)) || legacyCategoryGrant) return next();
     return res.status(403).json({ message: 'You do not have permission to perform this action.' });
   };
 }

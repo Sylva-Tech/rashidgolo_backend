@@ -42,7 +42,7 @@ const handle = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).c
 const createSchema = z.object({ name: z.string().trim().min(1).max(100), phone: z.string().trim().min(4).max(30), email: z.string().trim().email().max(150).optional().or(z.literal('')), product: z.string().max(160).optional(), message: z.string().trim().min(1).max(2000), website: z.string().optional() });
 const eventSchema = z.object({ type: z.enum(['page-view','product-view','whatsapp-click','call-click','ad-impression','ad-click','ticker-click']), path: z.string().max(300).optional(), resourceId: z.string().max(150).optional() });
 const tokenHash = (token) => createHash('sha256').update(token).digest('hex');
-const permissionNames = new Set(['products.view','products.create','products.edit','products.delete','categories.manage','media.manage','ads.view','ads.create','ads.edit','ads.delete','enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage','payments.view','payments.manage','settings.manage','users.manage','reports.view']);
+const permissionNames = new Set(['home.live.view','home.live.edit','home.flip.view','home.flip.edit','home.planner.view','home.planner.edit','home.categories.view','home.categories.edit','products.view','products.create','products.edit','products.delete','categories.manage','media.manage','ads.view','ads.create','ads.edit','ads.delete','enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage','payments.view','payments.manage','settings.manage','users.manage','reports.view']);
 const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 8 }, fileFilter: (_req, file, callback) => callback(null, ['image/jpeg','image/png','image/webp','image/avif'].includes(file.mimetype)) });
 
 function validate(schema, body) {
@@ -155,12 +155,13 @@ publicRouter.get('/products/:slug', handle(async (req, res) => {
   res.json({ item });
 }));
 publicRouter.get('/categories', handle(async (_req, res) => {
-  const items = await Category.find({ published: true }).sort({ sortOrder: 1, name: 1 }).lean();
+  const now = new Date(); const items = await Category.find({ published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).sort({ sortOrder: 1, name: 1 }).lean();
   res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   res.json({ items });
 }));
 publicRouter.get('/categories/:slug', handle(async (req, res) => {
-  const item = await Category.findOne({ slug: req.params.slug, published: true }).lean();
+  const now = new Date();
+  const item = await Category.findOne({ slug: req.params.slug, published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).lean();
   if (!item) return res.status(404).json({ message: 'Category not found.' });
   res.json({ item });
 }));
@@ -305,7 +306,7 @@ function registerCrud(path, Model, permission, options = {}) {
 }
 
 registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','brand','code','keyFeatures','shortDescription','description','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
-registerCrud('/categories', Category, { view: 'categories.manage', create: 'categories.manage', edit: 'categories.manage', delete: 'categories.manage' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription'] });
+registerCrud('/categories', Category, { view: 'home.categories.view', create: 'home.categories.edit', edit: 'home.categories.edit', delete: 'home.categories.edit' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription','startsAt','endsAt'] });
 registerCrud('/advertisements', Advertisement, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['title','description','desktopImage','mobileImage','buttonText','destinationUrl','placement','priority','status','startsAt','endsAt'] });
 registerCrud('/tickers', TickerMessage, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['text','url','enabled','startsAt','endsAt','backgroundColor','textColor','speedSeconds','sortOrder'] });
 registerCrud('/services', Service, { view: 'settings.manage', create: 'settings.manage', edit: 'settings.manage', delete: 'settings.manage' }, { makeSlug: false, allowed: ['title','description','published','sortOrder'] });
@@ -354,6 +355,45 @@ adminRouter.patch('/settings', authorize('settings.manage'), handle(async (req, 
   const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: values, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
   await AuditLog.create({ actor: req.admin._id, action: 'update', resource: 'settings', ip: req.ip }); res.json({ settings });
 }));
+
+const HOME_PANEL_PERMISSIONS = {
+  liveBanner: { view: 'home.live.view', edit: 'home.live.edit' },
+  flipBanner: { view: 'home.flip.view', edit: 'home.flip.edit' },
+  shopPlanner: { view: 'home.planner.view', edit: 'home.planner.edit' },
+  categories: { view: 'home.categories.view', edit: 'home.categories.edit' }
+};
+function requirePanelPermission(req, res, permission) {
+  const granted = new Set([...(permissionsForRole(req.admin?.role) || []), ...(req.admin?.permissions || [])]);
+  const editPermission = permission.endsWith('.view') ? permission.slice(0, -5) + '.edit' : null;
+  if (granted.has('*') || granted.has(permission) || (editPermission && granted.has(editPermission))) return true;
+  res.status(403).json({ message: 'You do not have permission to access this homepage section.' });
+  return false;
+}
+adminRouter.get('/home-panels/:panel', handle(async (req, res) => {
+  const permissions = HOME_PANEL_PERMISSIONS[req.params.panel];
+  if (!permissions) return res.status(404).json({ message: 'Homepage panel not found.' });
+  if (!requirePanelPermission(req, res, permissions.view)) return;
+  const settings = await WebsiteSettings.findOne({ key: 'main' }).lean();
+  res.json({ panel: req.params.panel, config: settings?.homePanels?.[req.params.panel] || {} });
+}));
+adminRouter.patch('/home-panels/:panel', handle(async (req, res) => {
+  const permissions = HOME_PANEL_PERMISSIONS[req.params.panel];
+  if (!permissions) return res.status(404).json({ message: 'Homepage panel not found.' });
+  if (!requirePanelPermission(req, res, permissions.edit)) return;
+  const body = validate(z.object({
+    enabled: z.boolean().optional(),
+    productIds: z.array(z.string().max(64)).max(100).optional(),
+    categoryIds: z.array(z.string().max(64)).max(100).optional(),
+    startsAt: z.string().datetime().nullable().optional(),
+    endsAt: z.string().datetime().nullable().optional(),
+    intervalMs: z.number().int().min(3000).max(60000).optional(),
+    sortOrder: z.number().int().min(0).max(100).optional()
+  }).strict(), req.body);
+  const key = 'homePanels.' + req.params.panel;
+  const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: { [key]: body }, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
+  await AuditLog.create({ actor: req.admin._id, action: 'update-home-panel', resource: req.params.panel, ip: req.ip });
+  res.json({ panel: req.params.panel, config: settings.homePanels?.[req.params.panel] || body });
+}));
 adminRouter.get('/analytics', authorize('reports.view'), handle(async (req, res) => {
   const since = new Date(Date.now() - Math.min(Number(req.query.days) || 30, 365) * 86400000);
   const items = await AnalyticsEvent.aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$type', count: { $sum: 1 } } }, { $sort: { count: -1 } }]); res.json({ items });
@@ -393,7 +433,7 @@ adminRouter.patch('/users/:id', authorize('users.manage'), handle(async (req, re
 }));
 adminRouter.get('/roles', authorize('users.manage'), (_req, res) => res.json({ items: [
   { name: 'super-admin', permissions: ['*'] },
-  { name: 'product-manager', permissions: ['products.view','products.create','products.edit','categories.manage','media.manage'] },
+  { name: 'product-manager', permissions: ['products.view','products.create','products.edit','media.manage'] },
   { name: 'marketing-manager', permissions: ['ads.view','ads.create','ads.edit','ads.delete','reports.view'] },
   { name: 'enquiry-manager', permissions: ['enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage'] },
   { name: 'administrator', permissions: [] }
