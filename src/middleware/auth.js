@@ -26,7 +26,8 @@ export async function authenticate(req, res, next) {
 export function authorize(permission) {
   return (req, res, next) => {
     const granted = new Set([...(rolePermissions[req.admin?.role] || []), ...(req.admin?.permissions || [])]);
-    if (granted.has('*') || granted.has(permission)) return next();
+    const impliedEdit = permission.endsWith('.view') ? permission.slice(0, -5) + '.edit' : null;
+    if (granted.has('*') || granted.has(permission) || (impliedEdit && granted.has(impliedEdit))) return next();
     return res.status(403).json({ message: 'You do not have permission to perform this action.' });
   };
 }
