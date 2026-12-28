@@ -100,7 +100,7 @@ publicRouter.post('/auth/logout', handle(async (req, res) => {
   const common = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', path: '/' };
   res.clearCookie('admin_session', common); res.clearCookie('customer_session', common); res.status(204).end();
 }));
-publicRouter.post('/auth/logout', authenticate, handle(async (req, res) => { await AdminUser.updateOne({ _id: req.admin._id }, { $inc: { sessionVersion: 1 } }); res.clearCookie('admin_session', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', path: '/' }); res.status(204).end(); }));
+
 publicRouter.get('/auth/me', authenticate, (req, res) => res.json({ user: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, permissions: [...new Set([...permissionsForRole(req.admin.role), ...req.admin.permissions])] } }));
 publicRouter.post('/auth/accept-invitation', handle(async (req, res) => {
   const body = validate(z.object({ token: z.string().min(32).max(200), password: z.string().min(14).max(200) }), req.body);
