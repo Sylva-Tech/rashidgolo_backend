@@ -160,7 +160,8 @@ publicRouter.get('/categories', handle(async (_req, res) => {
   res.json({ items });
 }));
 publicRouter.get('/categories/:slug', handle(async (req, res) => {
-  const item = await Category.findOne({ slug: req.params.slug, published: true }).lean();
+  const now = new Date();
+  const item = await Category.findOne({ slug: req.params.slug, published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).lean();
   if (!item) return res.status(404).json({ message: 'Category not found.' });
   res.json({ item });
 }));
