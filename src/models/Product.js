@@ -10,6 +10,7 @@ const productSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 160 },
   slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
   category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
+  brand: { type: String, trim: true, maxlength: 100, default: '' },
   shortDescription: { type: String, default: '', maxlength: 240 },
   description: { type: String, default: '', maxlength: 8000 },
   specifications: { type: mongoose.Schema.Types.Mixed, default: {} },
