@@ -363,7 +363,8 @@ const HOME_PANEL_PERMISSIONS = {
 };
 function requirePanelPermission(req, res, permission) {
   const granted = new Set([...(permissionsForRole(req.admin?.role) || []), ...(req.admin?.permissions || [])]);
-  if (granted.has('*') || granted.has(permission)) return true;
+  const editPermission = permission.endsWith('.view') ? permission.slice(0, -5) + '.edit' : null;
+  if (granted.has('*') || granted.has(permission) || (editPermission && granted.has(editPermission))) return true;
   res.status(403).json({ message: 'You do not have permission to access this homepage section.' });
   return false;
 }
