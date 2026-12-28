@@ -50,6 +50,8 @@ app.get('/health', (_req, res) => res.json({
   timestamp: new Date().toISOString()
 }));
 
+app.use('/api/v1/customer', rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, message: {message:'Too many account requests. Please try again later.'} }));
+
 app.use('/api/v1/auth/login', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
