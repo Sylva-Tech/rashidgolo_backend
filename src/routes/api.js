@@ -66,6 +66,7 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   if (!user || !(await argon2.verify(user.passwordHash, body.password))) return res.status(401).json({ message: 'Email or password is incorrect.' });
   user.lastLoginAt = new Date();
   await user.save();
+  await AuditLog.create({ actor: user._id, action: 'login', resource: 'authentication', ip: req.ip });
   const token = jwt.sign({ sub: user.id, sv: user.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '8h', issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
   res.cookie('admin_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', maxAge: 8 * 60 * 60 * 1000, path: '/' });
   res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, permissions: [...new Set([...permissionsForRole(user.role), ...user.permissions])] } });
