@@ -15,6 +15,7 @@ const websiteSettingsSchema = new mongoose.Schema({
   homePage: { type: mongoose.Schema.Types.Mixed, default: () => ({ headline: 'Barber, Salon and Spa Equipment, Wholesale and Retail', introduction: 'Equipment for your barbershop, salon or spa—supplied from the heart of Nairobi. Visit our Moi Avenue showroom or ask our team what is available.' }) },
   deliveryText: { type: String, default: 'Countrywide delivery. Ask us about your location.' },
   theme: { type: mongoose.Schema.Types.Mixed, default: { background: '#121212', surface: '#1E1E1E', gold: '#D4AF37', orange: '#F97316' } },
+  homePanels: { type: mongoose.Schema.Types.Mixed, default: () => ({ liveBanner: { enabled: true, productIds: [], intervalMs: 6000, sortOrder: 1 }, flipBanner: { enabled: true, productIds: [], intervalMs: 9000, sortOrder: 2 }, shopPlanner: { enabled: true, productIds: [], sortOrder: 3 }, categories: { enabled: true, categoryIds: [], sortOrder: 4 } }) },
   sections: { type: [mongoose.Schema.Types.Mixed], default: [
     { key: 'hero', label: 'Hero', visible: true, order: 1 },
     { key: 'benefits', label: 'Highlights', visible: true, order: 2 },
