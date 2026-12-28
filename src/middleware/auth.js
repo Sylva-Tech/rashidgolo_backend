@@ -27,7 +27,8 @@ export function authorize(permission) {
   return (req, res, next) => {
     const granted = new Set([...(rolePermissions[req.admin?.role] || []), ...(req.admin?.permissions || [])]);
     const impliedEdit = permission.endsWith('.view') ? permission.slice(0, -5) + '.edit' : null;
-    if (granted.has('*') || granted.has(permission) || (impliedEdit && granted.has(impliedEdit))) return next();
+    const legacyCategoryGrant = permission.startsWith('home.categories.') && granted.has('categories.manage');
+    if (granted.has('*') || granted.has(permission) || (impliedEdit && granted.has(impliedEdit)) || legacyCategoryGrant) return next();
     return res.status(403).json({ message: 'You do not have permission to perform this action.' });
   };
 }
