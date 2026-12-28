@@ -9,7 +9,7 @@ const address=z.object({label:z.string().trim().max(60).default('Home'),name:z.s
 const profile=z.object({name:z.string().trim().min(1).max(100),phone:z.string().trim().min(4).max(30)});
 const credentials=z.object({email:z.string().trim().email().max(150),password:z.string().min(12).max(200)});
 const schema=new mongoose.Schema({name:{type:String,required:true},email:{type:String,required:true,unique:true,lowercase:true},phone:{type:String,required:true},passwordHash:{type:String,required:true,select:false},addresses:[{label:String,name:String,phone:String,location:String}],sessionVersion:{type:Number,default:0}},{timestamps:true});
-const Customer=mongoose.model('Customer',schema);
+export const Customer=mongoose.models.Customer || mongoose.model('Customer',schema);
 const cookie={httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:process.env.NODE_ENV==='production'?'none':'lax',path:'/',maxAge:604800000};
 const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
 const fail=(res,msg,status=400)=>res.status(status).json({message:msg});
