@@ -12,7 +12,7 @@ const app = express();
 const origins = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
   .split(',')
   .map((origin) => origin.trim()).filter(Boolean);
-const allowedOrigins = new Set([...origins, 'https://rashidgolo-frontend.rashidgolo44.workers.dev', 'http://localhost:5173', 'http://localhost:5175']);
+const allowedOrigins = new Set([...origins, 'https://rashidgolo.co.ke', 'https://www.rashidgolo.co.ke', 'https://rashidgolo-frontend.rashidgolo44.workers.dev', 'http://localhost:5173', 'http://localhost:5175']);
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);

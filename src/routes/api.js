@@ -75,7 +75,7 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   if (!customer || !await argon2.verify(customer.passwordHash, body.password)) return res.status(401).json({ message: 'Email or password is incorrect.' });
   const token = jwt.sign({ sub: customer.id, sv: customer.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
   res.cookie('customer_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', maxAge: 7 * 24 * 60 * 60 * 1000, path: '/' });
-  return res.json({ user: { id: customer.id, name: customer.name, email: customer.email, phone: customer.phone, role: 'customer' } });
+  return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
 }));
 publicRouter.get('/auth/session', handle(async (req, res) => {
   const adminToken = req.cookies?.admin_session;
@@ -88,7 +88,7 @@ publicRouter.get('/auth/session', handle(async (req, res) => {
   if (customerToken) try {
     const payload = jwt.verify(customerToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
     const customer = await Customer.findById(payload.sub);
-    if (customer && payload.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, email: customer.email, phone: customer.phone, role: 'customer' } });
+    if (customer && payload.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
   } catch {}
   return res.status(401).json({ message: 'Please sign in.' });
 }));
