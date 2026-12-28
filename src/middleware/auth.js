@@ -3,8 +3,8 @@ import AdminUser from '../models/AdminUser.js';
 
 const rolePermissions = {
   'super-admin': ['*'],
-  'product-manager': ['products.view', 'products.create', 'products.edit', 'categories.manage', 'media.manage'],
-  'marketing-manager': ['ads.view', 'ads.create', 'ads.edit', 'ads.delete', 'reports.view'],
+  'product-manager': ['products.view', 'products.create', 'products.edit', 'home.categories.view', 'home.categories.edit', 'media.manage'],
+  'marketing-manager': ['ads.view', 'ads.create', 'ads.edit', 'ads.delete', 'home.live.view', 'home.live.edit', 'home.flip.view', 'home.flip.edit', 'home.planner.view', 'home.planner.edit', 'reports.view'],
   'enquiry-manager': ['enquiries.view', 'enquiries.manage', 'bookings.manage', 'orders.view', 'orders.manage'],
   administrator: []
 };
