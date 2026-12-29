@@ -180,7 +180,7 @@ publicRouter.get('/settings', handle(async (_req, res) => {
 }));
 publicRouter.get('/advertisements', handle(async (req, res) => {
   const now = new Date();
-  const filter = { status: { $in: ['active', 'scheduled'] }, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] };
+  const filter = { status: 'active', $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] };
   if (req.query.placement) filter.placement = String(req.query.placement);
   const items = await Advertisement.find(filter).sort({ priority: -1, createdAt: -1 }).lean();
   res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
