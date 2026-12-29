@@ -164,7 +164,7 @@ router.post('/messages/:id/restore', authorize('mail.manage'), async (req, res, 
 });
 
 
-const secureMailAccess = (user) => user?.role === 'super-admin' || (user?.permissions || []).some((permission) => ['mail.view', 'mail.manage', '*'].includes(permission));
+const secureMailAccess = (user) => user?.role === 'super-admin' || (user?.permissions || []).some((permission) => ['mail.view', '*'].includes(permission));
 
 router.get('/secure/recipients', authorize('mail.view'), async (req, res, next) => {
   try {
