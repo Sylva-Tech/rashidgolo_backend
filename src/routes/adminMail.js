@@ -1,0 +1,144 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import mongoose from 'mongoose';
+import MailMessage from '../models/MailMessage.js';
+import { authorize } from '../middleware/auth.js';
+import { MAILBOXES, sendMail } from '../services/resend.js';
+
+const router = Router();
+const folders = ['inbox', 'sent', 'outbox', 'drafts', 'spam', 'trash', 'archive'];
+const addresses = new Set(Object.values(MAILBOXES));
+const emailList = z.union([z.string().email().max(320), z.array(z.string().email().max(320)).min(1).max(30)]);
+
+router.get('/mailboxes', authorize('mail.view'), (_req, res) => {
+  res.json({ items: Object.entries(MAILBOXES).map(([key, address]) => ({ key, address })) });
+});
+
+router.get('/messages', authorize('mail.view'), async (req, res, next) => {
+  try {
+    const mailbox = String(req.query.mailbox || MAILBOXES.info).toLowerCase();
+    const folder = String(req.query.folder || 'inbox').toLowerCase();
+    if (!addresses.has(mailbox) || !folders.includes(folder)) return res.status(400).json({ message: 'Choose a valid mailbox and folder.' });
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+    const filter = { mailbox, folder };
+    if (req.query.q) filter.$text = { $search: String(req.query.q).slice(0, 100) };
+    const [items, total, unread] = await Promise.all([
+      MailMessage.find(filter).select('-html -text').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      MailMessage.countDocuments(filter),
+      MailMessage.countDocuments({ mailbox, folder: 'inbox', isRead: false })
+    ]);
+    res.json({ items, pagination: { page, limit, total, pages: Math.ceil(total / limit) }, unread });
+  } catch (error) { next(error); }
+});
+
+router.get('/messages/:id', authorize('mail.view'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid message.' });
+    const message = await MailMessage.findById(req.params.id).lean();
+    if (!message) return res.status(404).json({ message: 'Message not found.' });
+    message.isRead = true;
+    await MailMessage.updateOne({ _id: message._id }, { $set: { isRead: true, readAt: new Date() } });
+    res.json({ item: message });
+  } catch (error) { next(error); }
+});
+
+router.post('/send', authorize('mail.send'), async (req, res, next) => {
+  try {
+    const body = z.object({
+      mailbox: z.string().email().refine((value) => addresses.has(value.toLowerCase()), 'Choose a Rashid Golo mailbox.'),
+      to: emailList,
+      cc: z.array(z.string().email().max(320)).max(30).default([]),
+      bcc: z.array(z.string().email().max(320)).max(30).default([]),
+      replyTo: z.string().email().max(320).optional(),
+      subject: z.string().trim().min(1).max(998),
+      text: z.string().max(100000).optional(),
+      html: z.string().max(200000).optional()
+    }).refine((value) => value.text || value.html, 'Provide a text or HTML message.').parse(req.body);
+    const mailbox = body.mailbox.toLowerCase();
+    const isPasswordReset = mailbox === MAILBOXES.resetpassword;
+    const cc = isPasswordReset ? body.cc.filter((address) => address.toLowerCase() !== MAILBOXES.admin) : [...new Set([...body.cc, MAILBOXES.admin])];
+    const sent = await sendMail({
+      fromMailbox: mailbox,
+      to: body.to,
+      cc,
+      bcc: body.bcc,
+      replyTo: body.replyTo,
+      subject: body.subject,
+      text: body.text,
+      html: body.html,
+      idempotencyKey: `rashid-mail-${req.admin.id}-${Date.now()}`
+    });
+    const to = Array.isArray(body.to) ? body.to : [body.to];
+    const record = await MailMessage.create({
+      providerEmailId: sent?.id || null,
+      mailbox,
+      direction: 'outbound',
+      folder: 'sent',
+      from: mailbox,
+      to,
+      cc,
+      bcc: body.bcc,
+      replyTo: body.replyTo ? [body.replyTo] : [],
+      subject: body.subject,
+      text: body.text || '',
+      html: body.html || '',
+      preview: String(body.text || '').replace(/\s+/g, ' ').slice(0, 320),
+      sentAt: new Date(),
+      createdBy: req.admin._id,
+      threadId: sent?.id || undefined
+    });
+    if (!isPasswordReset && cc.includes(MAILBOXES.admin)) {
+      await MailMessage.create({
+        mailbox: MAILBOXES.admin, direction: 'inbound', folder: 'inbox', from: mailbox,
+        to, cc, subject: body.subject, text: body.text || '', html: body.html || '',
+        preview: String(body.text || '').replace(/\s+/g, ' ').slice(0, 320),
+        receivedAt: new Date(), threadId: sent?.id || undefined
+      });
+    }
+    res.status(201).json({ item: record, message: 'Email accepted by Resend.' });
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues.map((issue) => issue.message).join(' ') });
+    next(error);
+  }
+});
+
+router.patch('/messages/:id/folder', authorize('mail.manage'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid message.' });
+    const body = z.object({ folder: z.enum(folders) }).parse(req.body);
+    const item = await MailMessage.findByIdAndUpdate(req.params.id, { $set: { folder: body.folder } }, { new: true }).select('-html -text');
+    if (!item) return res.status(404).json({ message: 'Message not found.' });
+    res.json({ item });
+  } catch (error) { next(error); }
+});
+
+router.patch('/messages/:id/read', authorize('mail.manage'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid message.' });
+    const body = z.object({ isRead: z.boolean() }).parse(req.body);
+    const item = await MailMessage.findByIdAndUpdate(req.params.id, { $set: { isRead: body.isRead, readAt: body.isRead ? new Date() : null } }, { new: true }).select('-html -text');
+    if (!item) return res.status(404).json({ message: 'Message not found.' });
+    res.json({ item });
+  } catch (error) { next(error); }
+});
+
+router.delete('/messages/:id', authorize('mail.manage'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid message.' });
+    const item = await MailMessage.findByIdAndUpdate(req.params.id, { $set: { folder: 'trash' } }, { new: true }).select('-html -text');
+    if (!item) return res.status(404).json({ message: 'Message not found.' });
+    res.json({ item });
+  } catch (error) { next(error); }
+});
+
+router.post('/messages/:id/restore', authorize('mail.manage'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid message.' });
+    const item = await MailMessage.findByIdAndUpdate({ _id: req.params.id, folder: 'trash' }, { $set: { folder: 'inbox' } }, { new: true }).select('-html -text');
+    if (!item) return res.status(404).json({ message: 'Trashed message not found.' });
+    res.json({ item });
+  } catch (error) { next(error); }
+});
+
+export default router;
