@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getReceivedEmail, mailboxForAddress, MAILBOXES, verifyResendWebhook } from '../services/resend.js';
+import { getReceivedEmail, mailboxForAddress, MAILBOXES, sendMail, verifyResendWebhook } from '../services/resend.js';
 import MailMessage from '../models/MailMessage.js';
 
 const router = Router();
@@ -39,12 +39,35 @@ router.post('/', async (req, res) => {
     };
     const destinations = [primaryMailbox];
     if (primaryMailbox !== MAILBOXES.admin) destinations.push(MAILBOXES.admin);
+    let isNewMessage = false;
     for (const mailbox of destinations) {
-      await MailMessage.updateOne(
+      const result = await MailMessage.updateOne(
         { providerEmailId: meta.email_id, mailbox },
         { $setOnInsert: { ...base, mailbox, folder: 'inbox', isRead: false } },
         { upsert: true }
       );
+      if (result.upsertedCount) isNewMessage = true;
+    }
+    if (isNewMessage) {
+      try {
+        await sendMail({
+          fromMailbox: MAILBOXES.info,
+          to: MAILBOXES.admin,
+          subject: 'New email received · ' + base.subject,
+          text: [
+            'A new message has arrived in Rashid Mail.',
+            '',
+            'Mailbox: ' + primaryMailbox,
+            'From: ' + base.from,
+            'Subject: ' + base.subject,
+            '',
+            'Sign in to the Rashid Golo administration dashboard and open Rashid Mail to read and reply.'
+          ].join('\\n'),
+          idempotencyKey: 'rashid-mail-alert-' + meta.email_id
+        });
+      } catch (notificationError) {
+        console.error('Rashid Mail admin notification failed:', notificationError.message);
+      }
     }
     return res.status(200).send('Received.');
   } catch (error) {
