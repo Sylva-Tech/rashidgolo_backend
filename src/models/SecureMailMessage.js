@@ -6,6 +6,7 @@ const secureMailMessageSchema = new mongoose.Schema({
   encryptedSubject: { type: String, default: 'Encrypted message' },
   ciphertext: { type: String, required: true },
   iv: { type: String, required: true },
+  signature: { type: String, required: true },
   wrappedKeys: [{
     recipient: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminUser', required: true },
     encryptedKey: { type: String, required: true }
