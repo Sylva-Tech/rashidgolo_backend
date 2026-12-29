@@ -6,6 +6,7 @@ const adminUserSchema = new mongoose.Schema({
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ['super-admin', 'product-manager', 'marketing-manager', 'enquiry-manager', 'administrator'], default: 'administrator' },
   permissions: { type: [String], default: [] },
+  savedProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
   sessionVersion: { type: Number, default: 0 },
   active: { type: Boolean, default: true, index: true },
   lastLoginAt: Date

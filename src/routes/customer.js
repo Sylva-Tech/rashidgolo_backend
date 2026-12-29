@@ -5,13 +5,15 @@ import jwt from 'jsonwebtoken';
 import {z} from 'zod';
 import Order from '../models/Order.js';
 import multer from 'multer';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
+import Product from '../models/Product.js';
+import { sendAdminMessage } from '../services/mail.js';
 import { uploadImage } from '../services/cloudinary.js';
 const router=Router();
 const address=z.object({label:z.string().trim().max(60).default('Home'),name:z.string().trim().min(1).max(100),phone:z.string().trim().min(4).max(30),location:z.string().trim().min(1).max(200)});
 const profile=z.object({name:z.string().trim().min(1).max(100),username:z.preprocess(v=>v===''?undefined:v,z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9._-]+$/,'Username may contain letters, numbers, dots, underscores and hyphens').optional()),phone:z.string().trim().min(4).max(30)});
 const credentials=z.object({email:z.string().trim().email().max(150),password:z.string().min(12).max(200)});
-const schema=new mongoose.Schema({name:{type:String,required:true},username:{type:String,lowercase:true,trim:true,sparse:true,unique:true},email:{type:String,required:true,unique:true,lowercase:true},phone:{type:String,required:true},avatarUrl:{type:String,default:''},passwordHash:{type:String,required:true,select:false},addresses:[{label:String,name:String,phone:String,location:String}],sessionVersion:{type:Number,default:0}},{timestamps:true});
+const schema=new mongoose.Schema({name:{type:String,required:true},username:{type:String,lowercase:true,trim:true,sparse:true,unique:true},email:{type:String,required:true,unique:true,lowercase:true},phone:{type:String,required:true},avatarUrl:{type:String,default:''},passwordHash:{type:String,required:true,select:false},addresses:[{label:String,name:String,phone:String,location:String}],savedProducts:[{type:mongoose.Schema.Types.ObjectId,ref:'Product'}],sessionVersion:{type:Number,default:0}},{timestamps:true});
 export const Customer=mongoose.models.Customer || mongoose.model('Customer',schema);
 const cookie={httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:process.env.NODE_ENV==='production'?'none':'lax',path:'/',maxAge:604800000};
 const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
@@ -33,4 +35,13 @@ router.post('/addresses',auth,wrap(async(req,res)=>{const a=valid(address,req.bo
 router.delete('/addresses/:id',auth,wrap(async(req,res)=>{if(!mongoose.isValidObjectId(req.params.id))return fail(res,'Invalid address');req.customer.addresses=req.customer.addresses.filter(a=>String(a._id)!==req.params.id);await req.customer.save();res.json({user:safe(req.customer)});}));
 router.get('/orders',auth,wrap(async(req,res)=>{const items=await Order.find({customer:req.customer._id}).select('reference status createdAt items').sort({createdAt:-1}).limit(50).lean();res.json({items});}));
 router.post('/logout',auth,wrap(async(req,res)=>{req.customer.sessionVersion++;await req.customer.save();res.clearCookie('customer_session',cookie);res.status(204).end();}));
+
+const resetSchema=new mongoose.Schema({customer:{type:mongoose.Schema.Types.ObjectId,ref:'Customer',required:true},hash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,index:{expires:0}}});
+const CustomerReset=mongoose.models.CustomerReset||mongoose.model('CustomerReset',resetSchema);
+const digest=t=>createHash('sha256').update(t).digest('hex');
+router.post('/forgot-password',wrap(async(req,res)=>{const email=valid(z.string().email(),req.body.email,res);if(!email)return;const u=await Customer.findOne({email:email.toLowerCase()});if(u){const token=randomBytes(32).toString('hex');await CustomerReset.deleteMany({customer:u._id});await CustomerReset.create({customer:u._id,hash:digest(token),expiresAt:new Date(Date.now()+1800000)});const url=new URL('/admin/reset-password',process.env.FRONTEND_ORIGIN||'http://localhost:5173');url.searchParams.set('token',token);url.searchParams.set('type','customer');try{await sendAdminMessage({to:u.email,subject:'Reset your Rashid Golo password',text:'Use this link within 30 minutes: '+url});}catch(e){console.error('Customer reset email failed:',e.message);}}res.json({message:'If an account exists, a reset link will be sent.'});}));
+router.post('/reset-password',wrap(async(req,res)=>{const b=valid(z.object({token:z.string().min(32),password:z.string().min(12).max(200)}),req.body,res);if(!b)return;const token=await CustomerReset.findOneAndDelete({hash:digest(b.token),expiresAt:{$gt:new Date()}});if(!token)return fail(res,'This reset link is invalid or expired.');await Customer.updateOne({_id:token.customer},{$set:{passwordHash:await argon2.hash(b.password)},$inc:{sessionVersion:1}});res.json({message:'Password updated. Please sign in.'});}));
+router.get('/saved',auth,wrap(async(req,res)=>{const items=await Product.find({_id:{$in:req.customer.savedProducts||[]},status:'published'}).select('name slug images').lean();res.json({items});}));
+router.post('/saved/:id',auth,wrap(async(req,res)=>{if(!mongoose.isValidObjectId(req.params.id))return fail(res,'Invalid product.');const p=await Product.exists({_id:req.params.id,status:'published'});if(!p)return fail(res,'Product not found.',404);const id=req.params.id;const exists=(req.customer.savedProducts||[]).some(x=>String(x)===id);await Customer.updateOne({_id:req.customer._id},exists?{$pull:{savedProducts:id}}:{$addToSet:{savedProducts:id}});res.json({saved:!exists});}));
+
 export default router;
