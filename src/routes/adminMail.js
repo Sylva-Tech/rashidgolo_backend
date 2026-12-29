@@ -22,6 +22,8 @@ router.get('/messages', authorize('mail.view'), async (req, res, next) => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
     const filter = { mailbox, folder };
+    if (req.query.read === 'unread') filter.isRead = false;
+    else if (req.query.read === 'read') filter.isRead = true;
     if (req.query.q) filter.$text = { $search: String(req.query.q).slice(0, 100) };
     const [items, total, unread] = await Promise.all([
       MailMessage.find(filter).select('-html -text').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -30,6 +32,32 @@ router.get('/messages', authorize('mail.view'), async (req, res, next) => {
     ]);
     res.json({ items, pagination: { page, limit, total, pages: Math.ceil(total / limit) }, unread });
   } catch (error) { next(error); }
+});
+
+
+router.patch('/messages/bulk', authorize('mail.manage'), async (req, res, next) => {
+  try {
+    const body = z.object({
+      mailbox: z.string().email().refine((value) => addresses.has(value.toLowerCase()), 'Choose a Rashid Golo mailbox.'),
+      folder: z.enum(folders),
+      action: z.enum(['read', 'unread', 'archive', 'trash']),
+      ids: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid message ID.')).max(100).default([]),
+      all: z.boolean().default(false)
+    }).refine((value) => value.all || value.ids.length > 0, 'Select messages or choose an all-messages action.').parse(req.body);
+    const filter = { mailbox: body.mailbox.toLowerCase(), folder: body.folder };
+    if (!body.all) filter._id = { $in: body.ids };
+    const update = body.action === 'read'
+      ? { $set: { isRead: true, readAt: new Date() } }
+      : body.action === 'unread'
+        ? { $set: { isRead: false, readAt: null } }
+        : { $set: { folder: body.action === 'archive' ? 'archive' : 'trash' } };
+    const result = await MailMessage.updateMany(filter, update);
+    const actionLabel = { read: 'marked as read', unread: 'marked as unread', archive: 'archived', trash: 'moved to Trash' }[body.action];
+    res.json({ matched: result.matchedCount ?? result.n ?? 0, modified: result.modifiedCount ?? result.nModified ?? 0, message: `Messages ${actionLabel}.` });
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues.map((issue) => issue.message).join(' ') });
+    next(error);
+  }
 });
 
 router.get('/messages/:id', authorize('mail.view'), async (req, res, next) => {
