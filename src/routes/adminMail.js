@@ -84,8 +84,8 @@ router.post('/send', authorize('mail.send'), async (req, res, next) => {
       html: z.string().max(200000).optional()
     }).refine((value) => value.text || value.html, 'Provide a text or HTML message.').parse(req.body);
     const mailbox = body.mailbox.toLowerCase();
-    const isPasswordReset = mailbox === MAILBOXES.resetpassword;
-    const cc = isPasswordReset ? body.cc.filter((address) => address.toLowerCase() !== MAILBOXES.admin) : [...new Set([...body.cc, MAILBOXES.admin])];
+    // Respect only CC recipients explicitly supplied by the sender. Never add the admin mailbox automatically.
+    const cc = [...new Set(body.cc.map((address) => address.toLowerCase()))];
     const sent = await sendMail({
       fromMailbox: mailbox,
       to: body.to,
@@ -116,14 +116,6 @@ router.post('/send', authorize('mail.send'), async (req, res, next) => {
       createdBy: req.admin._id,
       threadId: sent?.id || undefined
     });
-    if (!isPasswordReset && cc.includes(MAILBOXES.admin)) {
-      await MailMessage.create({
-        mailbox: MAILBOXES.admin, direction: 'inbound', folder: 'inbox', from: mailbox,
-        to, cc, subject: body.subject, text: body.text || '', html: body.html || '',
-        preview: String(body.text || '').replace(/\s+/g, ' ').slice(0, 320),
-        receivedAt: new Date(), threadId: sent?.id || undefined
-      });
-    }
     res.status(201).json({ item: record, message: 'Email accepted by Resend.' });
   } catch (error) {
     if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues.map((issue) => issue.message).join(' ') });
