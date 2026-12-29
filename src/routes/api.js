@@ -42,6 +42,7 @@ const handle = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).c
 const createSchema = z.object({ name: z.string().trim().min(1).max(100), phone: z.string().trim().min(4).max(30), email: z.string().trim().email().max(150).optional().or(z.literal('')), product: z.string().max(160).optional(), message: z.string().trim().min(1).max(2000), website: z.string().optional() });
 const eventSchema = z.object({ type: z.enum(['page-view','product-view','whatsapp-click','call-click','ad-impression','ad-click','ticker-click']), path: z.string().max(300).optional(), resourceId: z.string().max(150).optional() });
 const tokenHash = (token) => createHash('sha256').update(token).digest('hex');
+const authCookieOptions = () => { const secure = process.env.NODE_ENV === 'production'; return { httpOnly: true, secure, sameSite: secure ? 'none' : 'lax', path: '/' }; };
 const permissionNames = new Set(['home.live.view','home.live.edit','home.flip.view','home.flip.edit','home.planner.view','home.planner.edit','home.categories.view','home.categories.edit','products.view','products.create','products.edit','products.delete','categories.manage','media.manage','ads.view','ads.create','ads.edit','ads.delete','enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage','payments.view','payments.manage','settings.manage','users.manage','reports.view']);
 const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 8 }, fileFilter: (_req, file, callback) => callback(null, ['image/jpeg','image/png','image/webp','image/avif'].includes(file.mimetype)) });
 
@@ -62,19 +63,19 @@ function itemResponse(items, total, page, limit) {
 // Authentication with httpOnly cookie; secure cookie flags are enabled in production.
 publicRouter.post('/auth/login', handle(async (req, res) => {
   const body = validate(z.object({ email: z.string().email().max(150), password: z.string().min(1).max(200) }), req.body);
-  const email = body.email.toLowerCase();
+  const email = body.email.trim().toLowerCase();
   const staff = await AdminUser.findOne({ email, active: true }).select('+passwordHash');
   if (staff && await argon2.verify(staff.passwordHash, body.password)) {
     staff.lastLoginAt = new Date(); await staff.save();
     const token = jwt.sign({ sub: staff.id, sv: staff.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '8h', issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
-    res.cookie('admin_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'none', maxAge: 8 * 60 * 60 * 1000, path: '/' });
     await AuditLog.create({ actor: staff._id, action: 'login', resource: 'authentication', ip: req.ip });
+    res.cookie('admin_session', token, { ...authCookieOptions(), maxAge: 8 * 60 * 60 * 1000 });
     return res.json({ user: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, permissions: [...new Set([...permissionsForRole(staff.role), ...staff.permissions])] } });
   }
   const customer = await Customer.findOne({ email }).select('+passwordHash');
   if (!customer || !await argon2.verify(customer.passwordHash, body.password)) return res.status(401).json({ message: 'Email or password is incorrect.' });
   const token = jwt.sign({ sub: customer.id, sv: customer.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
-  res.cookie('customer_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', maxAge: 7 * 24 * 60 * 60 * 1000, path: '/' });
+  res.cookie('customer_session', token, { ...authCookieOptions(), maxAge: 7 * 24 * 60 * 60 * 1000 });
   return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
 }));
 publicRouter.get('/auth/session', handle(async (req, res) => {
@@ -97,9 +98,8 @@ publicRouter.post('/auth/logout', handle(async (req, res) => {
   if (adminToken) try { const p = jwt.verify(adminToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' }); await AdminUser.updateOne({ _id: p.sub, sessionVersion: p.sv }, { $inc: { sessionVersion: 1 } }); } catch {}
   const customerToken = req.cookies?.customer_session;
   if (customerToken) try { const p = jwt.verify(customerToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' }); await Customer.updateOne({ _id: p.sub, sessionVersion: p.sv }, { $inc: { sessionVersion: 1 } }); } catch {}
-  const secure = process.env.NODE_ENV === 'production';
-  res.clearCookie('admin_session', { httpOnly: true, secure, sameSite: 'none', path: '/' });
-  res.clearCookie('customer_session', { httpOnly: true, secure, sameSite: secure ? 'none' : 'lax', path: '/' }); res.status(204).end();
+  res.clearCookie('admin_session', authCookieOptions());
+  res.clearCookie('customer_session', authCookieOptions()); res.status(204).end();
 }));
 
 publicRouter.get('/auth/me', authenticate, (req, res) => res.json({ user: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, permissions: [...new Set([...permissionsForRole(req.admin.role), ...req.admin.permissions])] } }));
