@@ -68,7 +68,7 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   if (staff && await argon2.verify(staff.passwordHash, body.password)) {
     staff.lastLoginAt = new Date(); await staff.save();
     const token = jwt.sign({ sub: staff.id, sv: staff.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '8h', issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
-    await AuditLog.create({ actor: staff._id, action: 'login', resource: 'authentication', ip: req.ip });
+    try { await AuditLog.create({ actor: staff._id, action: 'login', resource: 'authentication', ip: req.ip }); } catch (error) { console.error('Unable to record staff login audit:', error); }
     res.cookie('admin_session', token, { ...authCookieOptions(), maxAge: 8 * 60 * 60 * 1000 });
     return res.json({ user: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, permissions: [...new Set([...permissionsForRole(staff.role), ...staff.permissions])] } });
   }
@@ -79,18 +79,21 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
 }));
 publicRouter.get('/auth/session', handle(async (req, res) => {
-  const adminToken = req.cookies?.admin_session;
-  if (adminToken) try {
-    const payload = jwt.verify(adminToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-admin' });
-    const staff = await AdminUser.findById(payload.sub).select('name email role permissions active sessionVersion');
-    if (staff?.active && payload.sv === (staff.sessionVersion || 0)) return res.json({ user: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, permissions: [...new Set([...permissionsForRole(staff.role), ...staff.permissions])] } });
-  } catch {}
-  const customerToken = req.cookies?.customer_session;
-  if (customerToken) try {
-    const payload = jwt.verify(customerToken, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
-    const customer = await Customer.findById(payload.sub);
-    if (customer && payload.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
-  } catch {}
+  const verifySession = (token, audience) => {
+    if (!token) return null;
+    try { return jwt.verify(token, process.env.JWT_SECRET, { issuer: 'rashid-golo-api', audience }); }
+    catch { return null; }
+  };
+  const admin = verifySession(req.cookies?.admin_session, 'rashid-golo-admin');
+  if (admin) {
+    const staff = await AdminUser.findById(admin.sub).select('name email role permissions active sessionVersion');
+    if (staff?.active && admin.sv === (staff.sessionVersion || 0)) return res.json({ user: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, permissions: [...new Set([...permissionsForRole(staff.role), ...staff.permissions])] } });
+  }
+  const customerSession = verifySession(req.cookies?.customer_session, 'rashid-golo-customer');
+  if (customerSession) {
+    const customer = await Customer.findById(customerSession.sub);
+    if (customer && customerSession.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
+  }
   return res.status(401).json({ message: 'Please sign in.' });
 }));
 publicRouter.post('/auth/logout', handle(async (req, res) => {
