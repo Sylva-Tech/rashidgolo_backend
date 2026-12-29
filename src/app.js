@@ -37,7 +37,7 @@ app.use(cors({
     const error = new Error('Origin is not allowed by CORS.'); error.status = 403; callback(error);
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'X-Analytics-Session']
 }));
 
