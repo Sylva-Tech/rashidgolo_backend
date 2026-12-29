@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import mongoose from 'mongoose';
 import MailMessage from '../models/MailMessage.js';
+import AdminUser from '../models/AdminUser.js';
+import SecureMailMessage from '../models/SecureMailMessage.js';
 import { authorize } from '../middleware/auth.js';
 import { MAILBOXES, sendMail } from '../services/resend.js';
 
@@ -158,6 +160,148 @@ router.post('/messages/:id/restore', authorize('mail.manage'), async (req, res, 
     const item = await MailMessage.findByIdAndUpdate({ _id: req.params.id, folder: 'trash' }, { $set: { folder: 'inbox' } }, { new: true }).select('-html -text');
     if (!item) return res.status(404).json({ message: 'Trashed message not found.' });
     res.json({ item });
+  } catch (error) { next(error); }
+});
+
+
+const secureMailAccess = (user) => user?.role === 'super-admin' || (user?.permissions || []).some((permission) => ['mail.view', 'mail.manage', '*'].includes(permission));
+
+router.get('/secure/recipients', authorize('mail.view'), async (req, res, next) => {
+  try {
+    const [admins, currentAdmin] = await Promise.all([
+      AdminUser.find({ active: true }).select('name email role permissions +secureMailPublicKey +secureMailSigningPublicKey').lean(),
+      AdminUser.findById(req.admin._id).select('+secureMailPublicKey +secureMailSigningPublicKey').lean()
+    ]);
+    const eligible = admins.filter(secureMailAccess);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      currentAdminId: String(req.admin._id),
+      keyReady: Boolean(currentAdmin?.secureMailPublicKey && currentAdmin?.secureMailSigningPublicKey),
+      recipients: eligible.map((admin) => ({
+        id: String(admin._id), name: admin.name, email: admin.email,
+        publicKey: admin.secureMailPublicKey || null,
+        signingPublicKey: admin.secureMailSigningPublicKey || null,
+        keyReady: Boolean(admin.secureMailPublicKey && admin.secureMailSigningPublicKey)
+      }))
+    });
+  } catch (error) { next(error); }
+});
+
+router.get('/secure/keys/me', authorize('mail.view'), async (req, res, next) => {
+  try {
+    const admin = await AdminUser.findById(req.admin._id)
+      .select('+secureMailPublicKey +secureMailSigningPublicKey +secureMailPrivateKeyCiphertext +secureMailPrivateKeyIv +secureMailPrivateKeySalt +secureMailKdfIterations')
+      .lean();
+    if (!admin) return res.status(404).json({ message: 'Administrator account not found.' });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      keyReady: Boolean(admin.secureMailPublicKey && admin.secureMailSigningPublicKey && admin.secureMailPrivateKeyCiphertext),
+      publicKey: admin.secureMailPublicKey || null,
+      signingPublicKey: admin.secureMailSigningPublicKey || null,
+      encryptedPrivateKey: admin.secureMailPrivateKeyCiphertext || null,
+      privateKeyIv: admin.secureMailPrivateKeyIv || null,
+      privateKeySalt: admin.secureMailPrivateKeySalt || null,
+      kdfIterations: admin.secureMailKdfIterations || 310000,
+      createdAt: admin.secureMailKeyCreatedAt || null
+    });
+  } catch (error) { next(error); }
+});
+
+router.put('/secure/keys/me', authorize('mail.view'), async (req, res, next) => {
+  try {
+    const body = z.object({
+      publicKey: z.object({ kty: z.literal('RSA'), n: z.string().min(100).max(2000), e: z.string().min(2).max(20), alg: z.literal('RSA-OAEP-256'), ext: z.boolean().optional(), key_ops: z.array(z.string()).optional() }).passthrough(),
+      signingPublicKey: z.object({ kty: z.literal('RSA'), n: z.string().min(100).max(2000), e: z.string().min(2).max(20), alg: z.literal('PS256'), ext: z.boolean().optional(), key_ops: z.array(z.string()).optional() }).passthrough(),
+      encryptedPrivateKey: z.string().min(100).max(12000),
+      privateKeyIv: z.string().min(16).max(100),
+      privateKeySalt: z.string().min(16).max(100),
+      kdfIterations: z.number().int().min(250000).max(1000000)
+    }).strict().parse(req.body);
+    const admin = await AdminUser.findById(req.admin._id).select('+secureMailPublicKey +secureMailSigningPublicKey');
+    if (!admin) return res.status(404).json({ message: 'Administrator account not found.' });
+    if (admin.secureMailPublicKey || admin.secureMailSigningPublicKey) return res.status(409).json({ message: 'An encryption key is already registered. Use the original recovery phrase to unlock it; key replacement is disabled to protect access to existing messages.' });
+    admin.secureMailPublicKey = body.publicKey;
+    admin.secureMailSigningPublicKey = body.signingPublicKey;
+    admin.secureMailPrivateKeyCiphertext = body.encryptedPrivateKey;
+    admin.secureMailPrivateKeyIv = body.privateKeyIv;
+    admin.secureMailPrivateKeySalt = body.privateKeySalt;
+    admin.secureMailKdfIterations = body.kdfIterations;
+    admin.secureMailKeyCreatedAt = new Date();
+    await admin.save();
+    res.status(201).json({ message: 'Your encrypted-mail key is registered. Keep your recovery phrase safe.' });
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues.map((issue) => issue.message).join(' ') });
+    next(error);
+  }
+});
+
+router.post('/secure/messages', authorize('mail.send'), async (req, res, next) => {
+  try {
+    const body = z.object({
+      recipientIds: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid administrator.')).min(1).max(50),
+      ciphertext: z.string().min(20).max(800000),
+      iv: z.string().min(12).max(100),
+      signature: z.string().min(100).max(2000),
+      wrappedKeys: z.array(z.object({
+        recipientId: z.string().refine(mongoose.isValidObjectId, 'Invalid key recipient.'),
+        encryptedKey: z.string().min(20).max(2000)
+      })).min(1).max(50)
+    }).strict().parse(req.body);
+    const recipientIds = [...new Set([...body.recipientIds, String(req.admin._id)])];
+    const admins = await AdminUser.find({ _id: { $in: recipientIds }, active: true }).select('name email role permissions +secureMailPublicKey +secureMailSigningPublicKey').lean();
+    if (admins.length !== recipientIds.length || admins.some((admin) => !secureMailAccess(admin) || (!admin.secureMailPublicKey || !admin.secureMailSigningPublicKey))) {
+      return res.status(400).json({ message: 'Every recipient, including you, must be an active administrator with mail access and a registered encryption key.' });
+    }
+    const wrapped = new Map(body.wrappedKeys.map((entry) => [entry.recipientId, entry.encryptedKey]));
+    if (recipientIds.some((id) => !wrapped.has(id)) || wrapped.size !== recipientIds.length) {
+      return res.status(400).json({ message: 'A separate encrypted message key is required for every recipient.' });
+    }
+    const item = await SecureMailMessage.create({
+      sender: req.admin._id,
+      recipients: recipientIds,
+      ciphertext: body.ciphertext,
+      iv: body.iv,
+      signature: body.signature,
+      wrappedKeys: recipientIds.map((recipient) => ({ recipient, encryptedKey: wrapped.get(recipient) }))
+    });
+    res.status(201).json({ item: { id: String(item._id), createdAt: item.createdAt }, message: 'Encrypted message sent to authorised administrators.' });
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues.map((issue) => issue.message).join(' ') });
+    next(error);
+  }
+});
+
+router.get('/secure/messages', authorize('mail.view'), async (req, res, next) => {
+  try {
+    const folder = req.query.folder === 'sent' ? 'sent' : 'inbox';
+    const filter = folder === 'sent'
+      ? { sender: req.admin._id }
+      : { recipients: req.admin._id };
+    const items = await SecureMailMessage.find(filter)
+      .select('sender recipients ciphertext iv signature wrappedKeys readBy createdAt updatedAt')
+      .populate('sender', 'name email +secureMailSigningPublicKey')
+      .populate('recipients', 'name email')
+      .sort({ createdAt: -1 }).limit(100).lean();
+    res.set('Cache-Control', 'no-store');
+    res.json({ items: items.map((item) => ({
+      id: String(item._id), sender: item.sender,
+      recipients: item.recipients, ciphertext: item.ciphertext, iv: item.iv, signature: item.signature,
+      encryptedKey: item.wrappedKeys.find((entry) => String(entry.recipient?._id || entry.recipient) === String(req.admin._id))?.encryptedKey || null,
+      read: (item.readBy || []).some((id) => String(id) === String(req.admin._id)),
+      createdAt: item.createdAt
+    })) });
+  } catch (error) { next(error); }
+});
+
+router.patch('/secure/messages/:id/read', authorize('mail.view'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid encrypted message.' });
+    const item = await SecureMailMessage.findOneAndUpdate(
+      { _id: req.params.id, recipients: req.admin._id },
+      { $addToSet: { readBy: req.admin._id } }, { new: true }
+    ).select('_id');
+    if (!item) return res.status(404).json({ message: 'Encrypted message not found.' });
+    res.json({ message: 'Read status updated.' });
   } catch (error) { next(error); }
 });
 
