@@ -38,7 +38,7 @@ router.get('/messages/:id', authorize('mail.view'), async (req, res, next) => {
     const message = await MailMessage.findById(req.params.id).lean();
     if (!message) return res.status(404).json({ message: 'Message not found.' });
     message.isRead = true;
-    await MailMessage.updateOne({ _id: message._id }, { $set: { isRead: true, readAt: new Date() } });
+    await MailMessage.updateMany(message.providerEmailId ? { provider: message.provider, providerEmailId: message.providerEmailId } : { _id: message._id }, { $set: { isRead: true, readAt: new Date() } });
     res.json({ item: message });
   } catch (error) { next(error); }
 });
