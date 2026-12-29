@@ -93,7 +93,7 @@ publicRouter.get('/auth/session', handle(async (req, res) => {
   const customerSession = verifySession(req.cookies?.customer_session, 'rashid-golo-customer');
   if (customerSession) {
     const customer = await Customer.findById(customerSession.sub);
-    if (customer && customerSession.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
+    if (customer && customer.emailVerified===true && customerSession.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
   }
   return res.status(401).json({ message: 'Please sign in.' });
 }));
@@ -269,6 +269,7 @@ function registerCrud(path, Model, permission, options = {}) {
   adminRouter.post(path, authorize(permission.create || permission), handle(async (req, res) => {
     const body = safeObject(req.body);
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
+    if(Model===Advertisement && values.status==='active' && req.admin.role!=='super-admin')return res.status(403).json({message:'Only the super administrator can approve and publish advertisements.'});
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
