@@ -1,27 +1,24 @@
 import { Router } from 'express';
-import { getResend, mailboxForAddress, MAILBOXES } from '../services/resend.js';
+import { getReceivedEmail, mailboxForAddress, MAILBOXES, verifyResendWebhook } from '../services/resend.js';
 import MailMessage from '../models/MailMessage.js';
 
 const router = Router();
 
 router.post('/', async (req, res) => {
   try {
-    if (!process.env.RESEND_WEBHOOK_SECRET) return res.status(503).send('Webhook is not configured.');
+    if (!process.env.RESEND_WEBHOOK_SECRET || !process.env.RESEND_API_KEY) return res.status(503).send('Webhook is not configured.');
     const payload = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
-    const event = getResend().webhooks.verify({
-      payload,
-      headers: {
-        id: req.get('svix-id'),
-        timestamp: req.get('svix-timestamp'),
-        signature: req.get('svix-signature')
-      },
-      secret: process.env.RESEND_WEBHOOK_SECRET
+    const event = verifyResendWebhook(payload, {
+      id: req.get('svix-id'),
+      timestamp: req.get('svix-timestamp'),
+      signature: req.get('svix-signature')
     });
     if (event.type !== 'email.received') return res.status(200).send('Ignored.');
     const meta = event.data || {};
     if (!meta.email_id) return res.status(200).send('Missing email id.');
-    const { data: email, error } = await getResend().emails.receiving.get(meta.email_id);
-    if (error || !email) throw new Error(error?.message || 'Unable to retrieve inbound email content.');
+    const result = await getReceivedEmail(meta.email_id);
+    const email = result?.data || result;
+    if (!email || result?.error) throw new Error(result?.error?.message || 'Unable to retrieve inbound email content.');
     const recipients = (meta.to || email.to || []).map((value) => String(value).toLowerCase());
     const primaryMailbox = mailboxForAddress(recipients[0]);
     const base = {
