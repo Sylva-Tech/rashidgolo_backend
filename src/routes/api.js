@@ -105,6 +105,9 @@ publicRouter.post('/auth/logout', handle(async (req, res) => {
   res.clearCookie('customer_session', authCookieOptions()); res.status(204).end();
 }));
 
+publicRouter.get('/auth/account/orders',authenticate,handle(async(req,res)=>{const customer=await Customer.findOne({email:req.admin.email}).select('_id');const items=customer?await Order.find({customer:customer._id}).select('reference status createdAt items').sort({createdAt:-1}).limit(50).lean():[];res.json({items});}));
+publicRouter.get('/auth/account/saved',authenticate,handle(async(req,res)=>{const items=await Product.find({_id:{$in:req.admin.savedProducts||[]},status:'published'}).select('name slug images').lean();res.json({items});}));
+publicRouter.post('/auth/account/saved/:id',authenticate,handle(async(req,res)=>{if(!mongoose.isValidObjectId(req.params.id))return res.status(400).json({message:'Invalid product.'});if(!await Product.exists({_id:req.params.id,status:'published'}))return res.status(404).json({message:'Product not found.'});const exists=(req.admin.savedProducts||[]).some(x=>String(x)===req.params.id);await AdminUser.updateOne({_id:req.admin._id},exists?{$pull:{savedProducts:req.params.id}}:{$addToSet:{savedProducts:req.params.id}});res.json({saved:!exists});}));
 publicRouter.get('/auth/me', authenticate, (req, res) => res.json({ user: { id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, permissions: [...new Set([...permissionsForRole(req.admin.role), ...req.admin.permissions])] } }));
 publicRouter.post('/auth/accept-invitation', handle(async (req, res) => {
   const body = validate(z.object({ token: z.string().min(32).max(200), password: z.string().min(14).max(200) }), req.body);
