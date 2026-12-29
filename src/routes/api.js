@@ -75,6 +75,7 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   }
   const customer = await Customer.findOne({ email }).select('+passwordHash');
   if (!customer || !await argon2.verify(customer.passwordHash, body.password)) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  if (customer.emailVerified!==true) return res.status(403).json({message:'Verify your email before signing in.'});
   const token = jwt.sign({ sub: customer.id, sv: customer.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
   res.cookie('customer_session', token, { ...authCookieOptions(), maxAge: 7 * 24 * 60 * 60 * 1000 });
   return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
