@@ -6,6 +6,7 @@ import mongoSanitize from 'express-mongo-sanitize';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 import apiRouter from './routes/api.js';
+import resendWebhookRouter from './routes/resendWebhook.js';
 
 const app = express();
 
@@ -40,6 +41,7 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'X-Analytics-Session']
 }));
 
+app.use('/api/v1/webhooks/resend', express.raw({ type: 'application/json', limit: '2mb' }), resendWebhookRouter);
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 app.use(mongoSanitize());
