@@ -15,6 +15,8 @@ const productSchema = new mongoose.Schema({
   brand: { type: String, trim: true, maxlength: 100, default: '' },
   shortDescription: { type: String, default: '', maxlength: 240 },
   description: { type: String, default: '', maxlength: 8000 },
+  deliveryTerms: { type: String, default: '', maxlength: 2000 },
+  warranty: { type: String, default: '', maxlength: 2000 },
   specifications: { type: mongoose.Schema.Types.Mixed, default: {} },
   price: { type: Number, min: 0, default: null },
   originalPrice: { type: Number, min: 0, default: null },
