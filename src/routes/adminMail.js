@@ -168,12 +168,15 @@ const secureMailAccess = (user) => user?.role === 'super-admin' || (user?.permis
 
 router.get('/secure/recipients', authorize('mail.view'), async (req, res, next) => {
   try {
-    const admins = await AdminUser.find({ active: true }).select('name email role permissions secureMailPublicKey').lean();
+    const [admins, currentAdmin] = await Promise.all([
+      AdminUser.find({ active: true }).select('name email role permissions +secureMailPublicKey').lean(),
+      AdminUser.findById(req.admin._id).select('+secureMailPublicKey').lean()
+    ]);
     const eligible = admins.filter(secureMailAccess);
     res.set('Cache-Control', 'no-store');
     res.json({
       currentAdminId: String(req.admin._id),
-      keyReady: Boolean(req.admin.secureMailPublicKey),
+      keyReady: Boolean(currentAdmin?.secureMailPublicKey),
       recipients: eligible.map((admin) => ({
         id: String(admin._id), name: admin.name, email: admin.email,
         publicKey: admin.secureMailPublicKey || null,
@@ -240,7 +243,7 @@ router.post('/secure/messages', authorize('mail.send'), async (req, res, next) =
       })).min(1).max(50)
     }).strict().parse(req.body);
     const recipientIds = [...new Set([...body.recipientIds, String(req.admin._id)])];
-    const admins = await AdminUser.find({ _id: { $in: recipientIds }, active: true }).select('name email role permissions secureMailPublicKey').lean();
+    const admins = await AdminUser.find({ _id: { $in: recipientIds }, active: true }).select('name email role permissions +secureMailPublicKey').lean();
     if (admins.length !== recipientIds.length || admins.some((admin) => !secureMailAccess(admin) || !admin.secureMailPublicKey)) {
       return res.status(400).json({ message: 'Every recipient, including you, must be an active administrator with mail access and a registered encryption key.' });
     }
