@@ -181,7 +181,7 @@ router.get('/secure/recipients', authorize('mail.view'), async (req, res, next) 
         id: String(admin._id), name: admin.name, email: admin.email,
         publicKey: admin.secureMailPublicKey || null,
         signingPublicKey: admin.secureMailSigningPublicKey || null,
-        keyReady: Boolean(admin.secureMailPublicKey)
+        keyReady: Boolean(admin.secureMailPublicKey && admin.secureMailSigningPublicKey)
       }))
     });
   } catch (error) { next(error); }
@@ -195,7 +195,7 @@ router.get('/secure/keys/me', authorize('mail.view'), async (req, res, next) => 
     if (!admin) return res.status(404).json({ message: 'Administrator account not found.' });
     res.set('Cache-Control', 'no-store');
     res.json({
-      keyReady: Boolean(admin.secureMailPublicKey && admin.secureMailPrivateKeyCiphertext),
+      keyReady: Boolean(admin.secureMailPublicKey && admin.secureMailSigningPublicKey && admin.secureMailPrivateKeyCiphertext),
       publicKey: admin.secureMailPublicKey || null,
       signingPublicKey: admin.secureMailSigningPublicKey || null,
       encryptedPrivateKey: admin.secureMailPrivateKeyCiphertext || null,
@@ -217,7 +217,7 @@ router.put('/secure/keys/me', authorize('mail.view'), async (req, res, next) => 
       privateKeySalt: z.string().min(16).max(100),
       kdfIterations: z.number().int().min(250000).max(1000000)
     }).strict().parse(req.body);
-    const admin = await AdminUser.findById(req.admin._id).select('+secureMailPublicKey');
+    const admin = await AdminUser.findById(req.admin._id).select('+secureMailPublicKey +secureMailSigningPublicKey');
     if (!admin) return res.status(404).json({ message: 'Administrator account not found.' });
     if (admin.secureMailPublicKey || admin.secureMailSigningPublicKey) return res.status(409).json({ message: 'An encryption key is already registered. Use the original recovery phrase to unlock it; key replacement is disabled to protect access to existing messages.' });
     admin.secureMailPublicKey = body.publicKey;
@@ -248,8 +248,8 @@ router.post('/secure/messages', authorize('mail.send'), async (req, res, next) =
       })).min(1).max(50)
     }).strict().parse(req.body);
     const recipientIds = [...new Set([...body.recipientIds, String(req.admin._id)])];
-    const admins = await AdminUser.find({ _id: { $in: recipientIds }, active: true }).select('name email role permissions +secureMailPublicKey').lean();
-    if (admins.length !== recipientIds.length || admins.some((admin) => !secureMailAccess(admin) || !admin.secureMailPublicKey)) {
+    const admins = await AdminUser.find({ _id: { $in: recipientIds }, active: true }).select('name email role permissions +secureMailPublicKey +secureMailSigningPublicKey').lean();
+    if (admins.length !== recipientIds.length || admins.some((admin) => !secureMailAccess(admin) || (!admin.secureMailPublicKey || !admin.secureMailSigningPublicKey))) {
       return res.status(400).json({ message: 'Every recipient, including you, must be an active administrator with mail access and a registered encryption key.' });
     }
     const wrapped = new Map(body.wrappedKeys.map((entry) => [entry.recipientId, entry.encryptedKey]));
@@ -278,14 +278,14 @@ router.get('/secure/messages', authorize('mail.view'), async (req, res, next) =>
       ? { sender: req.admin._id }
       : { recipients: req.admin._id };
     const items = await SecureMailMessage.find(filter)
-      .select('sender recipients ciphertext iv wrappedKeys readBy createdAt updatedAt')
+      .select('sender recipients ciphertext iv signature wrappedKeys readBy createdAt updatedAt')
       .populate('sender', 'name email +secureMailSigningPublicKey')
       .populate('recipients', 'name email')
       .sort({ createdAt: -1 }).limit(100).lean();
     res.set('Cache-Control', 'no-store');
     res.json({ items: items.map((item) => ({
       id: String(item._id), sender: item.sender,
-      recipients: item.recipients, ciphertext: item.ciphertext, iv: item.iv,
+      recipients: item.recipients, ciphertext: item.ciphertext, iv: item.iv, signature: item.signature,
       encryptedKey: item.wrappedKeys.find((entry) => String(entry.recipient?._id || entry.recipient) === String(req.admin._id))?.encryptedKey || null,
       read: (item.readBy || []).some((id) => String(id) === String(req.admin._id)),
       createdAt: item.createdAt
