@@ -75,6 +75,7 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   }
   const customer = await Customer.findOne({ email }).select('+passwordHash');
   if (!customer || !await argon2.verify(customer.passwordHash, body.password)) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  if (customer.emailVerified!==true) return res.status(403).json({message:'Verify your email before signing in.'});
   const token = jwt.sign({ sub: customer.id, sv: customer.sessionVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'rashid-golo-api', audience: 'rashid-golo-customer' });
   res.cookie('customer_session', token, { ...authCookieOptions(), maxAge: 7 * 24 * 60 * 60 * 1000 });
   return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
@@ -93,7 +94,7 @@ publicRouter.get('/auth/session', handle(async (req, res) => {
   const customerSession = verifySession(req.cookies?.customer_session, 'rashid-golo-customer');
   if (customerSession) {
     const customer = await Customer.findById(customerSession.sub);
-    if (customer && customerSession.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
+    if (customer && customer.emailVerified===true && customerSession.sv === (customer.sessionVersion || 0)) return res.json({ user: { id: customer.id, name: customer.name, username: customer.username || '', avatarUrl: customer.avatarUrl || '', email: customer.email, phone: customer.phone, role: 'customer' } });
   }
   return res.status(401).json({ message: 'Please sign in.' });
 }));
@@ -180,7 +181,7 @@ publicRouter.get('/settings', handle(async (_req, res) => {
 }));
 publicRouter.get('/advertisements', handle(async (req, res) => {
   const now = new Date();
-  const filter = { status: { $in: ['active', 'scheduled'] }, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] };
+  const filter = { status: 'active', $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] };
   if (req.query.placement) filter.placement = String(req.query.placement);
   const items = await Advertisement.find(filter).sort({ priority: -1, createdAt: -1 }).lean();
   res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
@@ -269,6 +270,7 @@ function registerCrud(path, Model, permission, options = {}) {
   adminRouter.post(path, authorize(permission.create || permission), handle(async (req, res) => {
     const body = safeObject(req.body);
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
+    if(Model===Advertisement && values.status==='active' && req.admin.role!=='super-admin')return res.status(403).json({message:'Only the super administrator can approve and publish advertisements.'});
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
@@ -286,6 +288,7 @@ function registerCrud(path, Model, permission, options = {}) {
     res.status(201).json({ item: created });
   }));
   adminRouter.patch(`${path}/:id`, authorize(permission.edit || permission), handle(async (req, res) => {
+    if(Model===Advertisement && req.admin.role!=='super-admin' && await Advertisement.exists({_id:req.params.id,status:'active'}))return res.status(403).json({message:'Only the super administrator can change a live advertisement.'});
     const body = safeObject(req.body);
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
