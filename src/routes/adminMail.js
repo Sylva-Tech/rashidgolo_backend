@@ -164,7 +164,7 @@ router.post('/messages/:id/restore', authorize('mail.manage'), async (req, res, 
 });
 
 
-const secureMailAccess = (user) => user?.role === 'super-admin' || (user?.permissions || []).some((permission) => ['mail.view', 'mail.manage', 'mail.send', '*'].includes(permission));
+const secureMailAccess = (user) => user?.role === 'super-admin' || (user?.permissions || []).some((permission) => ['mail.view', 'mail.manage', '*'].includes(permission));
 
 router.get('/secure/recipients', authorize('mail.view'), async (req, res, next) => {
   try {
@@ -176,7 +176,7 @@ router.get('/secure/recipients', authorize('mail.view'), async (req, res, next) 
     res.set('Cache-Control', 'no-store');
     res.json({
       currentAdminId: String(req.admin._id),
-      keyReady: Boolean(currentAdmin?.secureMailPublicKey),
+      keyReady: Boolean(currentAdmin?.secureMailPublicKey && currentAdmin?.secureMailSigningPublicKey),
       recipients: eligible.map((admin) => ({
         id: String(admin._id), name: admin.name, email: admin.email,
         publicKey: admin.secureMailPublicKey || null,
