@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { createHash, randomBytes } from 'node:crypto';
 import multer from 'multer';
 import { z } from 'zod';
