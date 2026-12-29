@@ -9,6 +9,12 @@ const adminUserSchema = new mongoose.Schema({
   savedProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
   sessionVersion: { type: Number, default: 0 },
   active: { type: Boolean, default: true, index: true },
+  secureMailPublicKey: { type: mongoose.Schema.Types.Mixed, default: null, select: false },
+  secureMailPrivateKeyCiphertext: { type: String, default: null, select: false },
+  secureMailPrivateKeyIv: { type: String, default: null, select: false },
+  secureMailPrivateKeySalt: { type: String, default: null, select: false },
+  secureMailKdfIterations: { type: Number, default: 310000, select: false },
+  secureMailKeyCreatedAt: { type: Date, default: null },
   lastLoginAt: Date
 }, { timestamps: true });
 
