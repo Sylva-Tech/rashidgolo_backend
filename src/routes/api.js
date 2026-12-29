@@ -176,8 +176,8 @@ publicRouter.get('/categories/:slug', handle(async (req, res) => {
 publicRouter.get('/services', handle(async (_req, res) => res.json({ items: await Service.find({ published: true }).sort({ sortOrder: 1 }).lean() })));
 publicRouter.get('/settings', handle(async (_req, res) => {
   const settings = await WebsiteSettings.findOne({ key: 'main' }).lean();
-  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-  res.json({ settings: settings || {} });
+  res.set('Cache-Control', 'no-cache');
+  res.json({ settings: { ...(settings || {}), paymentPlan: { ...(settings?.paymentPlan || {}), deposit: '10%' } } });
 }));
 publicRouter.get('/advertisements', handle(async (req, res) => {
   const now = new Date();
