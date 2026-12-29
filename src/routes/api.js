@@ -287,6 +287,7 @@ function registerCrud(path, Model, permission, options = {}) {
     res.status(201).json({ item: created });
   }));
   adminRouter.patch(`${path}/:id`, authorize(permission.edit || permission), handle(async (req, res) => {
+    if(Model===Advertisement && req.admin.role!=='super-admin' && await Advertisement.exists({_id:req.params.id,status:'active'}))return res.status(403).json({message:'Only the super administrator can change a live advertisement.'});
     const body = safeObject(req.body);
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
