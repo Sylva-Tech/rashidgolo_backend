@@ -9,5 +9,5 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - run: node --check src/routes/customer.js && node --check src/routes/api.js
+      - run: node --check src/routes/customer.js && node --check src/routes/api.js && node --check src/routes/adminMail.js && node --check src/routes/resendWebhook.js && node --check src/services/mail.js && node --check src/services/resend.js && node --check src/models/MailMessage.js
       - run: npm test

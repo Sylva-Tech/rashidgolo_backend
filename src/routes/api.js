@@ -24,6 +24,7 @@ import Order from '../models/Order.js';
 import { authenticate, authorize, permissionsForRole } from '../middleware/auth.js';
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
+import adminMailRouter from './adminMail.js';
 
 import customerRouter, { optionalCustomer, Customer } from './customer.js';
 const router = Router();
@@ -44,7 +45,9 @@ const createSchema = z.object({ name: z.string().trim().min(1).max(100), phone: 
 const eventSchema = z.object({ type: z.enum(['page-view','product-view','whatsapp-click','call-click','ad-impression','ad-click','ticker-click']), path: z.string().max(300).optional(), resourceId: z.string().max(150).optional() });
 const tokenHash = (token) => createHash('sha256').update(token).digest('hex');
 const authCookieOptions = () => { const secure = process.env.NODE_ENV === 'production'; return { httpOnly: true, secure, sameSite: secure ? 'none' : 'lax', path: '/' }; };
-const permissionNames = new Set(['home.live.view','home.live.edit','home.flip.view','home.flip.edit','home.planner.view','home.planner.edit','home.categories.view','home.categories.edit','products.view','products.create','products.edit','products.delete','categories.manage','media.manage','ads.view','ads.create','ads.edit','ads.delete','enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage','payments.view','payments.manage','settings.manage','users.manage','reports.view']);
+const permissionNames = new Set(['home.live.view','home.live.edit','home.flip.view','home.flip.edit','home.planner.view','home.planner.edit','home.categories.view','home.categories.edit','products.view','products.create','products.edit','products.delete','categories.manage','media.manage','ads.view','ads.create','ads.edit','ads.delete','enquiries.view','enquiries.manage','bookings.manage','orders.view','orders.manage','payments.view','payments.manage','settings.manage','users.manage','reports.view','mail.view','mail.manage','mail.send']);
+adminRouter.use('/mail', adminMailRouter);
+
 const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 8 }, fileFilter: (_req, file, callback) => callback(null, ['image/jpeg','image/png','image/webp','image/avif'].includes(file.mimetype)) });
 
 function validate(schema, body) {

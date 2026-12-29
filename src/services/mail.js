@@ -1,57 +1,47 @@
-import nodemailer from 'nodemailer';
-
-let transporter;
-function getTransporter() {
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASSWORD) return null;
-  if (!transporter) transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT || 587),
-    secure: Number(process.env.SMTP_PORT) === 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
-  });
-  return transporter;
-}
+import { MAILBOXES, sendMail } from './resend.js';
 
 export async function sendEnquiryNotification(enquiry) {
-  const mailer = getTransporter();
-  if (!mailer) {
-    console.warn('SMTP is not configured; enquiry saved without email notification.');
+  try {
+    await sendMail({
+      fromMailbox: MAILBOXES.support,
+      to: MAILBOXES.support,
+      cc: [MAILBOXES.admin],
+      replyTo: enquiry.email || undefined,
+      subject: `Website enquiry: ${enquiry.name}`,
+      text: [`Name: ${enquiry.name}`, `Phone: ${enquiry.phone}`, `Email: ${enquiry.email || 'Not provided'}`, `Product: ${enquiry.product || 'Not specified'}`, '', enquiry.message].join('\n')
+    });
+    return true;
+  } catch (error) {
+    console.warn('Resend is not configured or enquiry notification failed:', error.message);
     return false;
   }
-  await mailer.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
-    to: process.env.CONTACT_TO || 'rashidgolo44@gmail.com',
-    replyTo: enquiry.email || undefined,
-    subject: `Website enquiry: ${enquiry.name}`,
-    text: [`Name: ${enquiry.name}`, `Phone: ${enquiry.phone}`, `Email: ${enquiry.email || 'Not provided'}`, `Product: ${enquiry.product || 'Not specified'}`, '', enquiry.message].join('\n')
-  });
-  return true;
 }
 
 export async function sendAdminMessage({ to, subject, text }) {
-  const mailer = getTransporter();
-  if (!mailer) throw new Error('SMTP is not configured, so secure administrator email cannot be sent.');
-  await mailer.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+  const isPasswordReset = /password reset|reset your password/i.test(subject || '');
+  await sendMail({
+    fromMailbox: isPasswordReset ? MAILBOXES.resetpassword : MAILBOXES.info,
     to,
+    cc: isPasswordReset ? [] : [MAILBOXES.admin],
     subject,
     text
   });
 }
 
 export async function sendOrderNotification(order) {
-  const mailer = getTransporter();
-  if (!mailer) {
-    console.warn('SMTP is not configured; order quote saved without email notification.');
+  try {
+    const lines = order.items.map((item) => `${item.quantity} × ${item.name} — ${item.priceOnRequest || item.unitPrice == null ? 'Price on request' : `KSh ${item.unitPrice.toLocaleString('en-KE')}`}`);
+    await sendMail({
+      fromMailbox: MAILBOXES.orders,
+      to: MAILBOXES.orders,
+      cc: [MAILBOXES.admin],
+      replyTo: order.email || undefined,
+      subject: `New website quote request ${order.reference}`,
+      text: [`Reference: ${order.reference}`, `Name: ${order.customerName}`, `Phone: ${order.phone}`, `Email: ${order.email || 'Not provided'}`, '', 'Items:', ...lines, '', `Customer note: ${order.customerNote || 'None'}`].join('\n')
+    });
+    return true;
+  } catch (error) {
+    console.warn('Resend is not configured or order notification failed:', error.message);
     return false;
   }
-  const lines = order.items.map((item) => `${item.quantity} × ${item.name} — ${item.priceOnRequest || item.unitPrice == null ? 'Price on request' : `KSh ${item.unitPrice.toLocaleString('en-KE')}`}`);
-  await mailer.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
-    to: process.env.CONTACT_TO || 'rashidgolo44@gmail.com',
-    replyTo: order.email || undefined,
-    subject: `New website quote request ${order.reference}`,
-    text: [`Reference: ${order.reference}`, `Name: ${order.customerName}`, `Phone: ${order.phone}`, `Email: ${order.email || 'Not provided'}`, '', 'Items:', ...lines, '', `Customer note: ${order.customerNote || 'None'}`].join('\n')
-  });
-  return true;
 }
