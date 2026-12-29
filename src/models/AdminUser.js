@@ -10,6 +10,7 @@ const adminUserSchema = new mongoose.Schema({
   sessionVersion: { type: Number, default: 0 },
   active: { type: Boolean, default: true, index: true },
   secureMailPublicKey: { type: mongoose.Schema.Types.Mixed, default: null, select: false },
+  secureMailSigningPublicKey: { type: mongoose.Schema.Types.Mixed, default: null, select: false },
   secureMailPrivateKeyCiphertext: { type: String, default: null, select: false },
   secureMailPrivateKeyIv: { type: String, default: null, select: false },
   secureMailPrivateKeySalt: { type: String, default: null, select: false },
