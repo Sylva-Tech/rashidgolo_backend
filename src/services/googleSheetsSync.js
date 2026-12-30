@@ -117,7 +117,7 @@ export async function syncProductsFromSheet() {
           keyFeatures: parseFeatures(row.keyFeature), shortDescription: String(row.shortDescription || ''),
           specifications: parseSpecifications(row.specifications), description: String(row.description || ''),
           price, originalPrice, priceOnRequest: price === null, images, availability,
-          featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'published'),
+          featured: existing?.featuredOverride ?? featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'published'),
           seoTitle: String(row.seoTitle || ''), seoDescription: String(row.seoDescription || ''),
           catalogueSource: 'google-sheets'
         };
