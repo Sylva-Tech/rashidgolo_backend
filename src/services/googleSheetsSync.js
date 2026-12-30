@@ -29,7 +29,7 @@ function toSheetRow(product) {
     originalPrice: p.originalPrice ?? '', keyFeature: (p.keyFeatures || []).join('\n'),
     shortDescription: p.shortDescription || '', specifications: JSON.stringify(p.specifications || {}),
     description: p.description || '', category: p.category?.name || p.categoryName || '',
-    brand: p.brand || '', imageUrl: p.images?.find(x => x.isPrimary)?.url || p.images?.[0]?.url || '',
+    subcategory: p.subcategory?.name || '', brand: p.brand || '', imageUrl: p.images?.find(x => x.isPrimary)?.url || p.images?.[0]?.url || '',
     availability: p.availability || 'unknown', featured: Boolean(p.featured),
     seoTitle: p.seoTitle || '', seoDescription: p.seoDescription || ''
   };
@@ -65,11 +65,15 @@ export async function getSheetsSyncStatus() {
   };
 }
 async function resolveCategory(name, subname) {
- const parent = await Category.findOne({slug:slugify(name),published:true,parent:null});
- if(!parent) throw new Error('Unknown or inactive category.');
- const sub = await Category.findOne({slug:slugify(subname),published:true,parent:parent._id});
- if(!sub) throw new Error('Unknown or inactive subcategory.');
- return {parent,sub};
+  const categoryName = String(name || '').trim();
+  const subcategoryName = String(subname || '').trim();
+  if (!categoryName) throw new Error('Every product must have a category.');
+  const category = await Category.findOne({ slug: slugify(categoryName), published: true, parent: null });
+  if (!category) throw new Error('Unknown or inactive category: ' + categoryName);
+  if (!subcategoryName) return { category, subcategory: null };
+  const subcategory = await Category.findOne({ slug: slugify(subcategoryName), published: true, parent: category._id });
+  if (!subcategory) throw new Error('Unknown or inactive subcategory for ' + categoryName + ': ' + subcategoryName);
+  return { category, subcategory };
 }
 export async function exportProductToSheet() { return {skipped:true,reason:'Product details are managed in Google Sheets.'}; }
 export async function syncProductsFromSheet() {
@@ -83,31 +87,35 @@ export async function syncProductsFromSheet() {
       try {
         const code = String(row.code || '').trim(); const name = String(row.name || '').trim();
         const publish = String(row.publish || '').trim().toLowerCase();
-        if (!['yes','no'].includes(publish)) throw new Error('Publish must be yes or no.');
+        if (publish && !['yes','no'].includes(publish)) throw new Error('Publish must be yes or no.');
         if (!code || !name) throw new Error('Product code and name are required.');
         if (seen.has(code)) throw new Error(`Duplicate product code in sheet: ${code}`);
         seen.add(code);
-        const {parent:category,sub} = await resolveCategory(row.category,row.subcategory);
-        const brand = await Brand.findOne({slug:slugify(row.brand)});
-        if(!brand) throw new Error('Unknown brand.');
-        const originalPrice = numericOrNull(row.price); const offer = numericOrNull(row.offerPrice);
-        if(offer!==null && (originalPrice===null || offer>originalPrice)) throw new Error('Offer price requires a regular price and cannot exceed it.');
-        const price = offer ?? originalPrice;
+        const { category, subcategory } = await resolveCategory(row.category, row.subcategory);
+        const brandName = String(row.brand || '').trim();
+        const brand = brandName ? await Brand.findOne({ slug: slugify(brandName) }) : null;
+        if (brandName && !brand) throw new Error('Unknown brand: ' + brandName);
+        const price = numericOrNull(row.price); const originalPrice = numericOrNull(row.originalPrice);
+        if (price !== null && originalPrice !== null && originalPrice < price) throw new Error('Original price cannot be lower than selling price.');
         const matches = await Product.find({ code }).select('_id').limit(2);
         if (matches.length > 1) throw new Error(`This product code already exists on multiple website products: ${code}`);
         const existing = matches[0] ? await Product.findById(matches[0]._id) : null;
         const imageUrl = String(row.imageUrl || '').trim();
         const images = imageUrl ? [{ url: imageUrl, alt: name, isPrimary: true }] : (existing?.images || []);
-        const stock = String(row.stockStatus||'').trim().toLowerCase();
-        if(!['in stock','out of stock','pre-order'].includes(stock)) throw new Error('Invalid stock status.');
-        const availability = stock==='in stock'?'available':stock==='out of stock'?'unavailable':'unknown';
+        const stock = String(row.availability || '').trim().toLowerCase();
+        const stockMap = { 'in stock':'available', 'available':'available', 'out of stock':'unavailable', 'unavailable':'unavailable', 'pre-order':'unknown', 'unknown':'unknown', '':'unknown' };
+        if (!Object.hasOwn(stockMap, stock)) throw new Error('Invalid availability. Use available, unavailable or unknown.');
+        const availability = stockMap[stock];
+        const featuredValue = String(row.featured ?? '').trim().toLowerCase();
+        if (!['', 'true', 'false', 'yes', 'no', '1', '0'].includes(featuredValue)) throw new Error('Featured must be yes or no.');
+        const featured = ['true', 'yes', '1'].includes(featuredValue);
         if(imageUrl && !imageUrl.startsWith('https://') && !imageUrl.startsWith('http://')) throw new Error('Invalid image URL.');
         const values = {
-          name, category: category._id, subcategory:sub._id, brand: brand.name,
+          name, category: category._id, subcategory: subcategory?._id || null, brand: brand?.name || '',
           keyFeatures: parseFeatures(row.keyFeature), shortDescription: String(row.shortDescription || ''),
           specifications: parseSpecifications(row.specifications), description: String(row.description || ''),
           price, originalPrice, priceOnRequest: price === null, images, availability,
-          featured: existing?.featured || false, status:publish==='yes'?'published':'archived',
+          featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'draft'),
           seoTitle: String(row.seoTitle || ''), seoDescription: String(row.seoDescription || ''),
           catalogueSource: 'google-sheets'
         };
