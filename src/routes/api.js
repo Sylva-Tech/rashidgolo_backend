@@ -74,10 +74,11 @@ publicRouter.post('/auth/login', handle(async (req, res) => {
   if (!process.env.TURNSTILE_SECRET_KEY) return res.status(503).json({message:'Human verification is not configured. Please contact support.'});
   let verification;
   try {
-    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:process.env.TURNSTILE_SECRET_KEY,response:turnstileToken}),signal:AbortSignal.timeout(8000)});
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({secret:process.env.TURNSTILE_SECRET_KEY,response:turnstileToken}),signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw new Error('Turnstile verification unavailable');
     verification = await response.json();
   } catch { return res.status(503).json({message:'Human verification is temporarily unavailable. Please try again.'}); }
-  if (!verification.success || verification.action !== 'login' || !['rashidgolo.co.ke','www.rashidgolo.co.ke'].includes(verification.hostname)) return res.status(403).json({message:'Human verification failed or expired. Please try again.'});
+  if (verification.success !== true || verification.action !== 'login' || !['rashidgolo.co.ke','www.rashidgolo.co.ke'].includes(verification.hostname)) return res.status(403).json({message:'Human verification failed or expired. Please try again.'});
   const email = body.email.trim().toLowerCase();
   const staff = await AdminUser.findOne({ email, active: true }).select('+passwordHash');
   if (staff && await argon2.verify(staff.passwordHash, body.password)) {
