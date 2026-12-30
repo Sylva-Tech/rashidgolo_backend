@@ -2,7 +2,7 @@ import { Router } from 'express';
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import multer from 'multer';
 import { z } from 'zod';
 import Product from '../models/Product.js';
@@ -498,6 +498,18 @@ adminRouter.delete('/media/:id', authorize('media.manage'), handle(async (req, r
   if (item.publicId) await getCloudinary().uploader.destroy(item.publicId, { resource_type: 'image' });
   await item.deleteOne();
   res.status(204).end();
+}));
+
+publicRouter.post('/internal/google-sheets-sync/pull', handle(async (req, res) => {
+  const expected = process.env.GOOGLE_SHEETS_SYNC_SECRET || '';
+  const supplied = typeof req.body?.secret === 'string' ? req.body.secret : '';
+  const expectedBuffer = Buffer.from(expected);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (!expected || expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    return res.status(401).json({ message: 'Invalid sync credentials.' });
+  }
+  const sync = await syncProductsFromSheet();
+  res.json({ success: true, sync });
 }));
 
 router.use(publicRouter);
