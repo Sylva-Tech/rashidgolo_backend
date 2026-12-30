@@ -315,6 +315,8 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product && values.subcategory === '') values.subcategory = null;
     if (values.priority !== undefined) values.priority = Number(values.priority) || 0;
     if (values.sortOrder !== undefined) values.sortOrder = Number(values.sortOrder) || 0;
+    if (Model === Product && values.price > 0) values.priceOnRequest = false;
+    if (Model === Product && values.originalPrice != null && values.price != null && values.originalPrice < values.price) return res.status(400).json({ message: 'Original price cannot be lower than selling price.' });
     if (Model === Product && values.status === 'published' && (!Number.isFinite(values.price) || values.price <= 0)) return res.status(400).json({ message: 'A positive selling price is required to publish a product.' });
     if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
     const created = await Model.create({ ...values, ...(Model === Product ? { createdBy: req.admin._id, updatedBy: req.admin._id } : { createdBy: req.admin._id }) });
