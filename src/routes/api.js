@@ -69,6 +69,15 @@ function itemResponse(items, total, page, limit) {
 // Authentication with httpOnly cookie; secure cookie flags are enabled in production.
 publicRouter.post('/auth/login', handle(async (req, res) => {
   const body = validate(z.object({ email: z.string().email().max(150), password: z.string().min(1).max(200) }), req.body);
+  const turnstileToken = req.body.turnstileToken;
+  if (typeof turnstileToken !== 'string' || !turnstileToken || turnstileToken.length > 2048) return res.status(400).json({message:'Please complete the human verification.'});
+  if (!process.env.TURNSTILE_SECRET_KEY) return res.status(503).json({message:'Human verification is not configured. Please contact support.'});
+  let verification;
+  try {
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:process.env.TURNSTILE_SECRET_KEY,response:turnstileToken}),signal:AbortSignal.timeout(8000)});
+    verification = await response.json();
+  } catch { return res.status(503).json({message:'Human verification is temporarily unavailable. Please try again.'}); }
+  if (!verification.success || verification.action !== 'login' || !['rashidgolo.co.ke','www.rashidgolo.co.ke'].includes(verification.hostname)) return res.status(403).json({message:'Human verification failed or expired. Please try again.'});
   const email = body.email.trim().toLowerCase();
   const staff = await AdminUser.findOne({ email, active: true }).select('+passwordHash');
   if (staff && await argon2.verify(staff.passwordHash, body.password)) {
