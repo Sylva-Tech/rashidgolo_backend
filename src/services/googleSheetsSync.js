@@ -98,6 +98,7 @@ export async function syncProductsFromSheet() {
         const brand = brandName ? await Brand.findOne({ slug: slugify(brandName) }) : null;
         if (brandName && !brand) throw new Error('Unknown brand: ' + brandName);
         const price = numericOrNull(row.price); const originalPrice = numericOrNull(row.originalPrice);
+        if (price !== null && price <= 0) throw new Error('Selling price must be greater than zero.');
         if (price !== null && originalPrice !== null && originalPrice < price) throw new Error('Original price cannot be lower than selling price.');
         const matches = await Product.find({ code }).select('_id').limit(2);
         if (matches.length > 1) throw new Error(`This product code already exists on multiple website products: ${code}`);
@@ -117,7 +118,7 @@ export async function syncProductsFromSheet() {
           keyFeatures: parseFeatures(row.keyFeature), shortDescription: String(row.shortDescription || ''),
           specifications: parseSpecifications(row.specifications), description: String(row.description || ''),
           price, originalPrice, priceOnRequest: price === null, images, availability,
-          featured: existing?.featuredOverride ?? featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'published'),
+          featured: existing?.featuredOverride ?? featured, status: existing?.adminArchived ? 'archived' : publish === 'no' ? 'archived' : price === null ? 'draft' : publish === 'yes' ? 'published' : (existing?.status || 'published'),
           seoTitle: String(row.seoTitle || ''), seoDescription: String(row.seoDescription || ''),
           catalogueSource: 'google-sheets'
         };
