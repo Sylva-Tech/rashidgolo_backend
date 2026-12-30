@@ -255,7 +255,7 @@ publicRouter.post('/analytics/events', handle(async (req, res) => {
 
 adminRouter.get('/sheets-sync/status', handle(async (req, res) => {
   if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can manage catalogue synchronisation.' });
-  res.json({ sync: getSheetsSyncStatus() });
+  res.json({ sync: await getSheetsSyncStatus() });
 }));
 
 adminRouter.post('/sheets-sync/run', handle(async (req, res) => {
