@@ -25,6 +25,7 @@ import { authenticate, authorize, permissionsForRole } from '../middleware/auth.
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
 import adminMailRouter from './adminMail.js';
+import { getSheetsSyncStatus, syncProductsFromSheet } from '../services/googleSheetsSync.js';
 
 import customerRouter, { optionalCustomer, Customer } from './customer.js';
 const router = Router();
@@ -250,6 +251,17 @@ publicRouter.post('/analytics/events', handle(async (req, res) => {
     await Advertisement.updateOne({ _id: event.resourceId }, update);
   }
   res.status(202).json({ accepted: true });
+}));
+
+adminRouter.get('/sheets-sync/status', handle(async (req, res) => {
+  if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can manage catalogue synchronisation.' });
+  res.json({ sync: getSheetsSyncStatus() });
+}));
+
+adminRouter.post('/sheets-sync/run', handle(async (req, res) => {
+  if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can run catalogue synchronisation.' });
+  const sync = await syncProductsFromSheet();
+  res.json({ message: 'Google Sheets catalogue synchronisation completed.', sync });
 }));
 
 adminRouter.get('/dashboard', handle(async (req, res) => {
