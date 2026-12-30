@@ -152,7 +152,9 @@ publicRouter.get('/products', handle(async (req, res) => {
   const filter = { status: 'published' };
   if (req.query.featured === 'true') filter.featured = true;
   if (req.query.category) {
-    const category = await Category.findOne({ slug: String(req.query.category), published: true }).select('_id');
+    let category = await Category.findOne({ slug: String(req.query.category) }).select('_id redirectTo published');
+    if (category?.redirectTo) category = await Category.findById(category.redirectTo).select('_id published');
+    if (category && !category.published) category = null;
     if (!category) return res.json(itemResponse([], 0, page, limit));
     const children = await Category.find({ parent: category._id, published: true }).select('_id');
     filter.$or = [{ category: category._id }, { subcategory: category._id }, { subcategory: { $in: children.map(child => child._id) } }];
@@ -175,6 +177,8 @@ publicRouter.get('/categories', handle(async (_req, res) => {
 }));
 publicRouter.get('/categories/:slug', handle(async (req, res) => {
   const now = new Date();
+  const oldCategory = await Category.findOne({slug:req.params.slug,redirectTo:{$ne:null}}).populate('redirectTo','slug published');
+  if (oldCategory?.redirectTo?.published) return res.redirect(301, '/api/v1/categories/'+oldCategory.redirectTo.slug);
   const item = await Category.findOne({ slug: req.params.slug, published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).lean();
   if (!item) return res.status(404).json({ message: 'Category not found.' });
   res.json({ item });
