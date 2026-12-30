@@ -1,4 +1,5 @@
 import Product from '../models/Product.js';
+import { ensureCatalogueTaxonomy } from './catalogueTaxonomy.js';
 import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
 import GoogleSheetsSyncState from '../models/GoogleSheetsSyncState.js';
@@ -81,6 +82,7 @@ export async function syncProductsFromSheet() {
   await updateState({ status: 'running', lastAttemptAt: attemptAt, errors: [] });
   try {
     const result = await callAppsScript('list');
+    await ensureCatalogueTaxonomy();
     if (!Array.isArray(result.products)) throw new Error('Google Sheets returned an invalid product list.');
     const errors = []; const seen = new Set(); let imported = 0;
     for (const row of result.products) {
@@ -115,7 +117,7 @@ export async function syncProductsFromSheet() {
           keyFeatures: parseFeatures(row.keyFeature), shortDescription: String(row.shortDescription || ''),
           specifications: parseSpecifications(row.specifications), description: String(row.description || ''),
           price, originalPrice, priceOnRequest: price === null, images, availability,
-          featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'draft'),
+          featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'published'),
           seoTitle: String(row.seoTitle || ''), seoDescription: String(row.seoDescription || ''),
           catalogueSource: 'google-sheets'
         };
