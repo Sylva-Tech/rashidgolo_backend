@@ -292,7 +292,7 @@ adminRouter.get('/dashboard', handle(async (req, res) => {
 function registerCrud(path, Model, permission, options = {}) {
   const { publicFilter, populate = '', allowed = [], makeSlug = true, softDelete = false } = options;
   adminRouter.get(path, authorize(permission.view || permission), handle(async (req, res) => {
-    const { page, limit } = paging(req); const filter = {};
+    const { page, limit } = paging(req); const filter = Model === Product ? { status: { $ne: 'archived' } } : {};
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.q) filter.$or = [{ name: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }, { title: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }];
     const [items, total] = await Promise.all([Model.find(filter).populate(populate).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Model.countDocuments(filter)]);
@@ -315,6 +315,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product && values.subcategory === '') values.subcategory = null;
     if (values.priority !== undefined) values.priority = Number(values.priority) || 0;
     if (values.sortOrder !== undefined) values.sortOrder = Number(values.sortOrder) || 0;
+    if (Model === Product && values.status === 'published' && (!Number.isFinite(values.price) || values.price <= 0)) return res.status(400).json({ message: 'A positive selling price is required to publish a product.' });
     if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
     const created = await Model.create({ ...values, ...(Model === Product ? { createdBy: req.admin._id, updatedBy: req.admin._id } : { createdBy: req.admin._id }) });
     await AuditLog.create({ actor: req.admin._id, action: 'create', resource: path, resourceId: created.id, ip: req.ip });
@@ -331,10 +332,11 @@ function registerCrud(path, Model, permission, options = {}) {
       for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
       if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
       if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
-      values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
+      values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.status && values.status !== 'archived') values.adminArchived = false; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
     }
     for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
     for (const key of ['priority','sortOrder']) if (key in values) values[key] = Number(values[key]) || 0;
+    if (Model === Product) { const current = await Model.findById(req.params.id); if (!current) return res.status(404).json({ message: 'Record not found.' }); const nextStatus = values.status ?? current.status; const nextPrice = values.price !== undefined ? values.price : current.price; const nextOriginal = values.originalPrice !== undefined ? values.originalPrice : current.originalPrice; if (nextStatus === 'published' && (!Number.isFinite(nextPrice) || nextPrice <= 0)) return res.status(400).json({ message: 'A positive selling price is required to publish a product.' }); if (nextOriginal != null && nextPrice != null && nextOriginal < nextPrice) return res.status(400).json({ message: 'Original price cannot be lower than selling price.' }); if (nextPrice > 0) values.priceOnRequest = false; }
     const item = await Model.findByIdAndUpdate(req.params.id, { $set: values }, { new: true, runValidators: true });
     if (!item) return res.status(404).json({ message: 'Record not found.' });
     await AuditLog.create({ actor: req.admin._id, action: 'update', resource: path, resourceId: item.id, ip: req.ip });
@@ -343,7 +345,7 @@ function registerCrud(path, Model, permission, options = {}) {
   }));
   adminRouter.delete(`${path}/:id`, authorize(permission.delete || permission), handle(async (req, res) => {
     if (Model === Category && await Product.exists({ category: req.params.id, status: { $ne: 'archived' } })) return res.status(409).json({ message: 'This category is still assigned to products. Reassign or archive those products before deleting it.' });
-    const item = softDelete ? await Model.findByIdAndUpdate(req.params.id, { $set: { status: 'archived' } }, { new: true }) : await Model.findByIdAndDelete(req.params.id);
+    const item = softDelete ? await Model.findByIdAndUpdate(req.params.id, { $set: { status: 'archived', ...(Model === Product ? { adminArchived: true } : {}) } }, { new: true }) : await Model.findByIdAndDelete(req.params.id);
     if (!item) return res.status(404).json({ message: 'Record not found.' });
     await AuditLog.create({ actor: req.admin._id, action: softDelete ? 'archive' : 'delete', resource: path, resourceId: item.id, ip: req.ip });
     res.status(204).end();
