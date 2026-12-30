@@ -1,0 +1,88 @@
+import Category from '../models/Category.js';
+import Brand from '../models/Brand.js';
+export const catalogueCategories = {
+  "Barber Furniture": [
+    "Barber Chairs",
+    "Jumbo Seats",
+    "Waiting Chairs",
+    "Barber Stations"
+  ],
+  "Salon Furniture": [
+    "Styling Chairs",
+    "Styling Stations",
+    "Reception Desks",
+    "Stools",
+    "Trolleys"
+  ],
+  "Wash Area": [
+    "Shampoo and Backwash Units",
+    "Wash Basins"
+  ],
+  "Mirrors and Lighting": [
+    "LED Mirrors",
+    "Styling Mirrors",
+    "Ring Lights"
+  ],
+  "Electrical Equipment": [
+    "Hood Dryers",
+    "Hand Dryers",
+    "Steamers",
+    "Straighteners",
+    "Curlers",
+    "Sterilisers",
+    "Towel Warmers"
+  ],
+  "Clippers and Barber Tools": [
+    "Clippers",
+    "Trimmers",
+    "Shavers",
+    "Guards",
+    "Blades",
+    "Scissors",
+    "Combs",
+    "Brushes",
+    "Capes"
+  ],
+  "Spa and Massage": [
+    "Massage Beds",
+    "Facial Beds",
+    "Facial Equipment",
+    "Wax Heaters"
+  ],
+  "Manicure and Pedicure": [
+    "Pedicure Chairs",
+    "Nail Tables",
+    "Nail Lamps",
+    "Nail Tools"
+  ],
+  "Hair Products": [
+    "Shampoo",
+    "Conditioner",
+    "Treatments",
+    "Hair Colour",
+    "Styling Products"
+  ],
+  "Skin and Spa Supplies": [
+    "Massage Oils",
+    "Scrubs",
+    "Wax",
+    "Disposables"
+  ]
+};
+export const catalogueBrands = ["Wahl","Andis","BaByliss PRO","Oster","Moser","Kemei","VGR","Panasonic","GHD","Ceriotti","Takara Belmont","Unbranded"];
+const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+export async function ensureCatalogueTaxonomy() {
+  let order = 0;
+  for (const [name, children] of Object.entries(catalogueCategories)) {
+    const slug = slugify(name);
+    const parent = await Category.findOneAndUpdate({slug}, {$setOnInsert:{name,slug,parent:null,published:true,sortOrder:order++}}, {upsert:true,new:true,setDefaultsOnInsert:true});
+    if (parent.parent) throw new Error('Catalogue category slug is already assigned to a subcategory: '+slug);
+    for (const child of children) {
+      const childSlug = slugify(child);
+      const existing = await Category.findOne({slug:childSlug});
+      if (existing && String(existing.parent) !== String(parent._id)) throw new Error('Catalogue subcategory slug conflict: '+childSlug);
+      await Category.updateOne({slug:childSlug},{$setOnInsert:{name:child,slug:childSlug,parent:parent._id,published:true}},{upsert:true,setDefaultsOnInsert:true});
+    }
+  }
+  for (const name of catalogueBrands) { const slug=slugify(name); await Brand.updateOne({slug},{$setOnInsert:{name,slug,active:false}},{upsert:true,setDefaultsOnInsert:true}); }
+}
