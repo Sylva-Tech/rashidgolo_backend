@@ -7,6 +7,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import Product from '../models/Product.js';
 import Category from '../models/Category.js';
+import Brand from '../models/Brand.js';
 import AdminUser from '../models/AdminUser.js';
 import Enquiry from '../models/Enquiry.js';
 import Advertisement from '../models/Advertisement.js';
@@ -151,13 +152,16 @@ publicRouter.get('/products', handle(async (req, res) => {
   const filter = { status: 'published' };
   if (req.query.featured === 'true') filter.featured = true;
   if (req.query.category) {
-    const category = await Category.findOne({ slug: String(req.query.category), published: true }).select('_id');
+    let category = await Category.findOne({ slug: String(req.query.category) }).select('_id redirectTo published');
+    if (category?.redirectTo) category = await Category.findById(category.redirectTo).select('_id published');
+    if (category && !category.published) category = null;
     if (!category) return res.json(itemResponse([], 0, page, limit));
-    filter.category = category._id;
+    const children = await Category.find({ parent: category._id, published: true }).select('_id');
+    filter.$or = [{ category: category._id }, { subcategory: category._id }, { subcategory: { $in: children.map(child => child._id) } }];
   }
   if (req.query.q) filter.$text = { $search: String(req.query.q).slice(0, 80) };
-  const [items, total] = await Promise.all([Product.find(filter).populate({ path: 'category', select: 'name slug' }).sort({ featured: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Product.countDocuments(filter)]);
-  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  const [items, total] = await Promise.all([Product.find(filter).populate({ path: 'category', select: 'name slug' }).populate({ path: 'subcategory', select: 'name slug parent' }).sort({ featured: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Product.countDocuments(filter)]);
+  res.set('Cache-Control', 'no-cache');
   res.json(itemResponse(items, total, page, limit));
 }));
 publicRouter.get('/products/:slug', handle(async (req, res) => {
@@ -173,6 +177,8 @@ publicRouter.get('/categories', handle(async (_req, res) => {
 }));
 publicRouter.get('/categories/:slug', handle(async (req, res) => {
   const now = new Date();
+  const oldCategory = await Category.findOne({slug:req.params.slug,redirectTo:{$ne:null}}).populate('redirectTo','slug published');
+  if (oldCategory?.redirectTo?.published) return res.redirect(301, '/api/v1/categories/'+oldCategory.redirectTo.slug);
   const item = await Category.findOne({ slug: req.params.slug, published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).lean();
   if (!item) return res.status(404).json({ message: 'Category not found.' });
   res.json({ item });
@@ -295,6 +301,8 @@ function registerCrud(path, Model, permission, options = {}) {
       values.priceOnRequest = parseBoolean(values.priceOnRequest); values.featured = parseBoolean(values.featured); if (values.price === '' || values.priceOnRequest) values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.category) values.category = String(values.category);
     }
     if (['published','enabled'].some((key) => key in values)) for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
+    if (Model === Category && values.parent === '') values.parent = null;
+    if (Model === Product && values.subcategory === '') values.subcategory = null;
     if (values.priority !== undefined) values.priority = Number(values.priority) || 0;
     if (values.sortOrder !== undefined) values.sortOrder = Number(values.sortOrder) || 0;
     if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
@@ -313,7 +321,7 @@ function registerCrud(path, Model, permission, options = {}) {
       for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
       if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
       if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
-      values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
+      values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
     }
     for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
     for (const key of ['priority','sortOrder']) if (key in values) values[key] = Number(values[key]) || 0;
@@ -332,8 +340,9 @@ function registerCrud(path, Model, permission, options = {}) {
   }));
 }
 
-registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category', allowed: ['name','slug','category','brand','code','keyFeatures','shortDescription','description','deliveryTerms','warranty','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
-registerCrud('/categories', Category, { view: 'home.categories.view', create: 'home.categories.edit', edit: 'home.categories.edit', delete: 'home.categories.edit' }, { allowed: ['name','slug','description','image','sortOrder','published','seoTitle','seoDescription','startsAt','endsAt'] });
+registerCrud('/products', Product, { view: 'products.view', create: 'products.create', edit: 'products.edit', delete: 'products.delete' }, { populate: 'category subcategory', allowed: ['name','slug','category','subcategory','brand','code','keyFeatures','shortDescription','description','deliveryTerms','warranty','specifications','price','originalPrice','priceOnRequest','images','availability','featured','status','seoTitle','seoDescription'], softDelete: true });
+registerCrud('/brands', Brand, { view: 'home.categories.view', create: 'home.categories.edit', edit: 'home.categories.edit', delete: 'home.categories.edit' }, { allowed: ['name','slug','active','logo'] });
+registerCrud('/categories', Category, { view: 'home.categories.view', create: 'home.categories.edit', edit: 'home.categories.edit', delete: 'home.categories.edit' }, { allowed: ['name','slug','parent','description','image','sortOrder','published','seoTitle','seoDescription','startsAt','endsAt'] });
 registerCrud('/advertisements', Advertisement, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['title','description','desktopImage','mobileImage','buttonText','destinationUrl','placement','priority','status','startsAt','endsAt'] });
 registerCrud('/tickers', TickerMessage, { view: 'ads.view', create: 'ads.create', edit: 'ads.edit', delete: 'ads.delete' }, { makeSlug: false, allowed: ['text','url','enabled','startsAt','endsAt','backgroundColor','textColor','speedSeconds','sortOrder'] });
 registerCrud('/services', Service, { view: 'settings.manage', create: 'settings.manage', edit: 'settings.manage', delete: 'settings.manage' }, { makeSlug: false, allowed: ['title','description','published','sortOrder'] });

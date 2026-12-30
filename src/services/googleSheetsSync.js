@@ -1,5 +1,7 @@
 import Product from '../models/Product.js';
+import { ensureCatalogueTaxonomy } from './catalogueTaxonomy.js';
 import Category from '../models/Category.js';
+import Brand from '../models/Brand.js';
 import GoogleSheetsSyncState from '../models/GoogleSheetsSyncState.js';
 
 function parseFeatures(value) {
@@ -28,7 +30,7 @@ function toSheetRow(product) {
     originalPrice: p.originalPrice ?? '', keyFeature: (p.keyFeatures || []).join('\n'),
     shortDescription: p.shortDescription || '', specifications: JSON.stringify(p.specifications || {}),
     description: p.description || '', category: p.category?.name || p.categoryName || '',
-    brand: p.brand || '', imageUrl: p.images?.find(x => x.isPrimary)?.url || p.images?.[0]?.url || '',
+    subcategory: p.subcategory?.name || '', brand: p.brand || '', imageUrl: p.images?.find(x => x.isPrimary)?.url || p.images?.[0]?.url || '',
     availability: p.availability || 'unknown', featured: Boolean(p.featured),
     seoTitle: p.seoTitle || '', seoDescription: p.seoDescription || ''
   };
@@ -63,61 +65,66 @@ export async function getSheetsSyncStatus() {
     exported: state?.exported || 0, archived: state?.archived || 0, errors: state?.errors || []
   };
 }
-async function resolveCategory(name) {
+async function resolveCategory(name, subname) {
   const categoryName = String(name || '').trim();
+  const subcategoryName = String(subname || '').trim();
   if (!categoryName) throw new Error('Every product must have a category.');
-  const slug = slugify(categoryName);
-  let category = await Category.findOne({ slug });
-  if (!category) category = await Category.create({ name: categoryName, slug, published: true });
-  return category;
+  const category = await Category.findOne({ slug: slugify(categoryName), published: true, parent: null });
+  if (!category) throw new Error('Unknown or inactive category: ' + categoryName);
+  if (!subcategoryName) return { category, subcategory: null };
+  const subcategory = await Category.findOne({ slug: slugify(subcategoryName), published: true, parent: category._id });
+  if (!subcategory) throw new Error('Unknown or inactive subcategory for ' + categoryName + ': ' + subcategoryName);
+  return { category, subcategory };
 }
-export async function exportProductToSheet(product) {
-  if (!product?.code || !String(product.code).trim()) return { skipped: true, reason: 'Product has no catalogue code.' };
-  try {
-    const populated = await Product.findById(product._id).populate('category');
-    if (!populated) return { skipped: true, reason: 'Product no longer exists.' };
-    const result = await callAppsScript('upsert', toSheetRow(populated));
-    await updateState({ status: 'success', lastAttemptAt: new Date(), lastSuccessAt: new Date(), exported: 1, errors: [] });
-    return result;
-  } catch (error) {
-    await updateState({ status: 'completed_with_errors', lastAttemptAt: new Date(), errors: [{ code: product.code, message: error.message }].slice(0, 50) });
-    return { synced: false, warning: error.message };
-  }
-}
+export async function exportProductToSheet() { return {skipped:true,reason:'Product details are managed in Google Sheets.'}; }
 export async function syncProductsFromSheet() {
   const attemptAt = new Date();
   await updateState({ status: 'running', lastAttemptAt: attemptAt, errors: [] });
   try {
     const result = await callAppsScript('list');
+    await ensureCatalogueTaxonomy();
     if (!Array.isArray(result.products)) throw new Error('Google Sheets returned an invalid product list.');
     const errors = []; const seen = new Set(); let imported = 0;
     for (const row of result.products) {
       try {
         const code = String(row.code || '').trim(); const name = String(row.name || '').trim();
+        const publish = String(row.publish || '').trim().toLowerCase();
+        if (publish && !['yes','no'].includes(publish)) throw new Error('Publish must be yes or no.');
         if (!code || !name) throw new Error('Product code and name are required.');
         if (seen.has(code)) throw new Error(`Duplicate product code in sheet: ${code}`);
         seen.add(code);
-        const category = await resolveCategory(row.category);
+        const { category, subcategory } = await resolveCategory(row.category, row.subcategory);
+        const brandName = String(row.brand || '').trim();
+        const brand = brandName ? await Brand.findOne({ slug: slugify(brandName) }) : null;
+        if (brandName && !brand) throw new Error('Unknown brand: ' + brandName);
         const price = numericOrNull(row.price); const originalPrice = numericOrNull(row.originalPrice);
+        if (price !== null && originalPrice !== null && originalPrice < price) throw new Error('Original price cannot be lower than selling price.');
         const matches = await Product.find({ code }).select('_id').limit(2);
         if (matches.length > 1) throw new Error(`This product code already exists on multiple website products: ${code}`);
         const existing = matches[0] ? await Product.findById(matches[0]._id) : null;
         const imageUrl = String(row.imageUrl || '').trim();
         const images = imageUrl ? [{ url: imageUrl, alt: name, isPrimary: true }] : (existing?.images || []);
-        const availability = ['unknown','available','unavailable'].includes(String(row.availability || '').toLowerCase()) ? String(row.availability).toLowerCase() : 'unknown';
+        const stock = String(row.availability || '').trim().toLowerCase();
+        const stockMap = { 'in stock':'available', 'available':'available', 'out of stock':'unavailable', 'unavailable':'unavailable', 'pre-order':'unknown', 'unknown':'unknown', '':'unknown' };
+        if (!Object.hasOwn(stockMap, stock)) throw new Error('Invalid availability. Use available, unavailable or unknown.');
+        const availability = stockMap[stock];
+        const featuredValue = String(row.featured ?? '').trim().toLowerCase();
+        if (!['', 'true', 'false', 'yes', 'no', '1', '0'].includes(featuredValue)) throw new Error('Featured must be yes or no.');
+        const featured = ['true', 'yes', '1'].includes(featuredValue);
+        if(imageUrl && !imageUrl.startsWith('https://') && !imageUrl.startsWith('http://')) throw new Error('Invalid image URL.');
         const values = {
-          name, category: category._id, brand: String(row.brand || ''),
+          name, category: category._id, subcategory: subcategory?._id || null, brand: brand?.name || '',
           keyFeatures: parseFeatures(row.keyFeature), shortDescription: String(row.shortDescription || ''),
           specifications: parseSpecifications(row.specifications), description: String(row.description || ''),
           price, originalPrice, priceOnRequest: price === null, images, availability,
-          featured: row.featured === true || String(row.featured).toLowerCase() === 'true',
+          featured: existing?.featuredOverride ?? featured, status: publish === 'yes' ? 'published' : publish === 'no' ? 'archived' : (existing?.status || 'published'),
           seoTitle: String(row.seoTitle || ''), seoDescription: String(row.seoDescription || ''),
-          catalogueSource: 'google-sheets', ...(existing ? {} : { status: 'draft' })
+          catalogueSource: 'google-sheets'
         };
         if (existing) { Object.assign(existing, values); await existing.save(); }
         else await Product.create({ ...values, code, slug: slugify(name) + '-' + slugify(code) });
         imported++;
-      } catch (error) { errors.push({ code: String(row.code || ''), message: error.message }); }
+      } catch (error) { errors.push({ row: row._row || null, code: String(row.code || ''), message: error.message }); }
     }
     // Never interpret an empty sheet as an instruction to archive the entire sheet-managed catalogue.
     if (result.products.length === 0) errors.push({ message: 'The sheet returned zero products; automatic archival was skipped for safety.' });
