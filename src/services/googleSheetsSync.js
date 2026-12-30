@@ -99,7 +99,9 @@ export async function syncProductsFromSheet() {
         seen.add(code);
         const category = await resolveCategory(row.category);
         const price = numericOrNull(row.price); const originalPrice = numericOrNull(row.originalPrice);
-        const existing = await Product.findOne({ code });
+        const matches = await Product.find({ code }).select('_id').limit(2);
+        if (matches.length > 1) throw new Error(`This product code already exists on multiple website products: ${code}`);
+        const existing = matches[0] ? await Product.findById(matches[0]._id) : null;
         const imageUrl = String(row.imageUrl || '').trim();
         const images = imageUrl ? [{ url: imageUrl, alt: name, isPrimary: true }] : (existing?.images || []);
         const availability = ['unknown','available','unavailable'].includes(String(row.availability || '').toLowerCase()) ? String(row.availability).toLowerCase() : 'unknown';
@@ -117,9 +119,11 @@ export async function syncProductsFromSheet() {
         imported++;
       } catch (error) { errors.push({ code: String(row.code || ''), message: error.message }); }
     }
-    // Only archive records previously marked as sheet-managed, and only after a complete, error-free read.
+    // Never interpret an empty sheet as an instruction to archive the entire sheet-managed catalogue.
+    if (result.products.length === 0) errors.push({ message: 'The sheet returned zero products; automatic archival was skipped for safety.' });
+    // Only archive records previously marked as sheet-managed, and only after a complete, non-empty, error-free read.
     let archived = 0;
-    if (!errors.length) {
+    if (!errors.length && result.products.length > 0) {
       const stale = await Product.find({ catalogueSource: 'google-sheets', code: { $nin: [...seen] }, status: { $ne: 'archived' } }).select('_id');
       if (stale.length) {
         const ids = stale.map(x => x._id);
