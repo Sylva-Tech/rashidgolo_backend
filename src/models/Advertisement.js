@@ -7,7 +7,7 @@ const advertisementSchema = new mongoose.Schema({
   mobileImage: { type: String, default: '' },
   buttonText: { type: String, default: '' },
   destinationUrl: { type: String, default: '' },
-  placement: { type: String, enum: ['home-hero', 'below-hero', 'catalogue', 'services', 'footer'], default: 'home-hero', index: true },
+  placement: { type: String, enum: ['home-hero', 'home-spotlight', 'home-planner', 'below-hero', 'catalogue', 'services', 'footer'], default: 'home-hero', index: true },
   priority: { type: Number, default: 0 },
   status: { type: String, enum: ['draft', 'scheduled', 'active', 'inactive'], default: 'draft', index: true },
   startsAt: Date,
