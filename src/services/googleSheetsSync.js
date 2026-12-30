@@ -132,7 +132,7 @@ export async function syncProductsFromSheet() {
       }
     }
     const status = errors.length ? 'completed_with_errors' : 'success';
-    const state = await updateState({ status, lastAttemptAt: attemptAt, lastSuccessAt: new Date(), imported, archived, errors: errors.slice(0, 50) });
+    const state = await updateState({ status, lastAttemptAt: attemptAt, ...(errors.length ? {} : { lastSuccessAt: new Date() }), imported, archived, errors: errors.slice(0, 50) });
     return { configured: state.configured, status: state.status, lastAttemptAt: state.lastAttemptAt, lastSuccessAt: state.lastSuccessAt, imported, archived, errors: state.errors, sheetCount: result.products.length };
   } catch (error) {
     await updateState({ status: 'failed', lastAttemptAt: attemptAt, errors: [{ message: error.message }] });
