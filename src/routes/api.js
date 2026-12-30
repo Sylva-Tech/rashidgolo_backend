@@ -25,7 +25,7 @@ import { authenticate, authorize, permissionsForRole } from '../middleware/auth.
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
 import adminMailRouter from './adminMail.js';
-import { getSheetsSyncStatus, syncProductsFromSheet } from '../services/googleSheetsSync.js';
+import { getSheetsSyncStatus, syncProductsFromSheet, exportProductToSheet } from '../services/googleSheetsSync.js';
 
 import customerRouter, { optionalCustomer, Customer } from './customer.js';
 const router = Router();
@@ -300,7 +300,8 @@ function registerCrud(path, Model, permission, options = {}) {
     if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
     const created = await Model.create({ ...values, ...(Model === Product ? { createdBy: req.admin._id, updatedBy: req.admin._id } : { createdBy: req.admin._id }) });
     await AuditLog.create({ actor: req.admin._id, action: 'create', resource: path, resourceId: created.id, ip: req.ip });
-    res.status(201).json({ item: created });
+    const sheetsSync = Model === Product ? await exportProductToSheet(created) : undefined;
+    res.status(201).json({ item: created, ...(sheetsSync ? { sheetsSync } : {}) });
   }));
   adminRouter.patch(`${path}/:id`, authorize(permission.edit || permission), handle(async (req, res) => {
     if(Model===Advertisement && req.admin.role!=='super-admin' && await Advertisement.exists({_id:req.params.id,status:'active'}))return res.status(403).json({message:'Only the super administrator can change a live advertisement.'});
@@ -319,7 +320,8 @@ function registerCrud(path, Model, permission, options = {}) {
     const item = await Model.findByIdAndUpdate(req.params.id, { $set: values }, { new: true, runValidators: true });
     if (!item) return res.status(404).json({ message: 'Record not found.' });
     await AuditLog.create({ actor: req.admin._id, action: 'update', resource: path, resourceId: item.id, ip: req.ip });
-    res.json({ item });
+    const sheetsSync = Model === Product ? await exportProductToSheet(item) : undefined;
+    res.json({ item, ...(sheetsSync ? { sheetsSync } : {}) });
   }));
   adminRouter.delete(`${path}/:id`, authorize(permission.delete || permission), handle(async (req, res) => {
     if (Model === Category && await Product.exists({ category: req.params.id, status: { $ne: 'archived' } })) return res.status(409).json({ message: 'This category is still assigned to products. Reassign or archive those products before deleting it.' });
