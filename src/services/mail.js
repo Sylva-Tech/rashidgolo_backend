@@ -17,12 +17,12 @@ export async function sendEnquiryNotification(enquiry) {
   }
 }
 
-export async function sendAdminMessage({ to, subject, text }) {
-  const isPasswordReset = /password reset|reset your password/i.test(subject || '');
+export async function sendAdminMessage({ to, subject, text, purpose = 'general' }) {
+  const isPasswordReset = purpose === 'password-reset';
   await sendMail({
     fromMailbox: isPasswordReset ? MAILBOXES.resetpassword : MAILBOXES.info,
     to,
-    cc: isPasswordReset ? [] : [MAILBOXES.admin],
+    cc: [],
     subject,
     text
   });
