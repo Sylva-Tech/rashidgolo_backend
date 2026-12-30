@@ -26,6 +26,7 @@ const productSchema = new mongoose.Schema({
   images: { type: [imageSchema], default: [] },
   availability: { type: String, enum: ['unknown', 'available', 'unavailable'], default: 'unknown' },
   featured: { type: Boolean, default: false },
+  featuredOverride: { type: Boolean, default: null },
   status: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft', index: true },
   seoTitle: { type: String, maxlength: 70, default: '' },
   seoDescription: { type: String, maxlength: 160, default: '' },
