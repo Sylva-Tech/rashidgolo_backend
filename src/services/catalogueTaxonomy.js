@@ -1,5 +1,6 @@
 import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
+import Product from '../models/Product.js';
 export const catalogueCategories = {
   "Barber Furniture": [
     "Barber Chairs",
@@ -80,9 +81,25 @@ export async function ensureCatalogueTaxonomy() {
     for (const child of children) {
       const childSlug = slugify(child);
       const existing = await Category.findOne({slug:childSlug});
-      if (existing && String(existing.parent) !== String(parent._id)) throw new Error('Catalogue subcategory slug conflict: '+childSlug);
+      if (existing && !existing.parent && ['shampoo-and-backwash-units','led-mirrors','hood-dryers'].includes(childSlug)) await Category.updateOne({_id:existing._id},{$set:{parent:parent._id}});
+      else if (existing && String(existing.parent) !== String(parent._id)) throw new Error('Catalogue subcategory slug conflict: '+childSlug);
       await Category.updateOne({slug:childSlug},{$setOnInsert:{name:child,slug:childSlug,parent:parent._id,published:true}},{upsert:true,setDefaultsOnInsert:true});
     }
+  }
+  const legacy = {
+    'barber-chairs-and-jumbo-seats':['barber-furniture','barber-chairs'],
+    'salon-styling-chairs':['salon-furniture','styling-chairs'],
+    'massage-beds-and-pedicure-chairs':['spa-and-massage','massage-beds'],
+    'clippers-guards-and-barber-accessories':['clippers-and-barber-tools','clippers']
+  };
+  for (const [oldSlug,[parentSlug,childSlug]] of Object.entries(legacy)) {
+    const [old,parent,child] = await Promise.all([Category.findOne({slug:oldSlug}),Category.findOne({slug:parentSlug}),Category.findOne({slug:childSlug})]);
+    if (!old || !parent || !child) continue;
+    await Product.updateMany({category:old._id},{$set:{category:parent._id,subcategory:child._id}});
+    await Category.updateOne({_id:old._id},{$set:{published:false,redirectTo:parent._id}});
+  }
+  for (const child of await Category.find({parent:{$ne:null},redirectTo:null}).select('_id parent')) {
+    await Product.updateMany({category:child._id},{$set:{category:child.parent,subcategory:child._id}});
   }
   for (const name of catalogueBrands) { const slug=slugify(name); await Brand.updateOne({slug},{$setOnInsert:{name,slug,active:false}},{upsert:true,setDefaultsOnInsert:true}); }
 }
