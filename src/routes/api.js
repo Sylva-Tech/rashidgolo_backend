@@ -143,7 +143,7 @@ publicRouter.post('/auth/forgot-password', handle(async (req, res) => {
     const token = randomBytes(32).toString('hex');
     await PasswordResetToken.findOneAndUpdate({ user: user._id }, { user: user._id, tokenHash: tokenHash(token), expiresAt: new Date(Date.now() + 30 * 60 * 1000) }, { upsert: true, new: true });
     const resetUrl = `${process.env.FRONTEND_ORIGIN || 'http://localhost:5173'}/admin/reset-password?token=${encodeURIComponent(token)}`;
-    try { await sendAdminMessage({ to: user.email, subject: 'Rashid Golo administrator password reset', text: `Use this link within 30 minutes to reset your administrator password:\n${resetUrl}\n\nIf you did not request this, ignore this email.` }); }
+    try { await sendAdminMessage({ purpose: 'password-reset', to: user.email, subject: 'Rashid Golo administrator password reset', text: `Use this link within 30 minutes to reset your administrator password:\n${resetUrl}\n\nIf you did not request this, ignore this email.` }); }
     catch (error) { console.error('Password reset email failed:', error.message); }
   }
   res.json({ message: 'If an active account exists for that email, a reset link will be sent.' });
