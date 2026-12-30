@@ -81,7 +81,9 @@ export async function ensureCatalogueTaxonomy() {
     for (const child of children) {
       const childSlug = slugify(child);
       const existing = await Category.findOne({slug:childSlug});
-      if (existing && !existing.parent && ['shampoo-and-backwash-units','led-mirrors','hood-dryers'].includes(childSlug)) await Category.updateOne({_id:existing._id},{$set:{parent:parent._id}});
+      // Older catalogue versions created some subcategories as top-level categories.
+      // Reuse the same document so existing product references remain valid.
+      if (existing && !existing.parent && String(existing._id) !== String(parent._id)) await Category.updateOne({_id:existing._id},{$set:{parent:parent._id}});
       else if (existing && String(existing.parent) !== String(parent._id)) throw new Error('Catalogue subcategory slug conflict: '+childSlug);
       await Category.updateOne({slug:childSlug},{$setOnInsert:{name:child,slug:childSlug,parent:parent._id,published:true}},{upsert:true,setDefaultsOnInsert:true});
     }
