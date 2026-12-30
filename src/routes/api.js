@@ -154,11 +154,12 @@ publicRouter.get('/products', handle(async (req, res) => {
   if (req.query.category) {
     const category = await Category.findOne({ slug: String(req.query.category), published: true }).select('_id');
     if (!category) return res.json(itemResponse([], 0, page, limit));
-    filter.category = category._id;
+    const children = await Category.find({ parent: category._id, published: true }).select('_id');
+    filter.$or = [{ category: category._id }, { subcategory: category._id }, { subcategory: { $in: children.map(child => child._id) } }];
   }
   if (req.query.q) filter.$text = { $search: String(req.query.q).slice(0, 80) };
   const [items, total] = await Promise.all([Product.find(filter).populate({ path: 'category', select: 'name slug' }).sort({ featured: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Product.countDocuments(filter)]);
-  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.set('Cache-Control', 'no-cache');
   res.json(itemResponse(items, total, page, limit));
 }));
 publicRouter.get('/products/:slug', handle(async (req, res) => {
