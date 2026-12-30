@@ -11,6 +11,7 @@ const productSchema = new mongoose.Schema({
   slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
   category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
   code: { type: String, trim: true, maxlength: 100, default: '' },
+  catalogueSource: { type: String, enum: ['website', 'google-sheets'], default: 'website', index: true },
   keyFeatures: { type: [String], default: [] },
   brand: { type: String, trim: true, maxlength: 100, default: '' },
   shortDescription: { type: String, default: '', maxlength: 240 },

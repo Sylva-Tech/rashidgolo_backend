@@ -2,7 +2,7 @@ import { Router } from 'express';
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import multer from 'multer';
 import { z } from 'zod';
 import Product from '../models/Product.js';
@@ -25,6 +25,7 @@ import { authenticate, authorize, permissionsForRole } from '../middleware/auth.
 import { sendAdminMessage, sendEnquiryNotification, sendOrderNotification } from '../services/mail.js';
 import { getCloudinary, uploadImage } from '../services/cloudinary.js';
 import adminMailRouter from './adminMail.js';
+import { getSheetsSyncStatus, syncProductsFromSheet, exportProductToSheet } from '../services/googleSheetsSync.js';
 
 import customerRouter, { optionalCustomer, Customer } from './customer.js';
 const router = Router();
@@ -252,6 +253,17 @@ publicRouter.post('/analytics/events', handle(async (req, res) => {
   res.status(202).json({ accepted: true });
 }));
 
+adminRouter.get('/sheets-sync/status', handle(async (req, res) => {
+  if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can manage catalogue synchronisation.' });
+  res.json({ sync: await getSheetsSyncStatus() });
+}));
+
+adminRouter.post('/sheets-sync/run', handle(async (req, res) => {
+  if (req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can run catalogue synchronisation.' });
+  const sync = await syncProductsFromSheet();
+  res.json({ message: 'Google Sheets catalogue synchronisation completed.', sync });
+}));
+
 adminRouter.get('/dashboard', handle(async (req, res) => {
   const canViewReports = req.admin.role === 'super-admin' || req.admin.permissions.includes('reports.view');
   const canViewEnquiries = req.admin.role === 'super-admin' || req.admin.permissions.includes('enquiries.view') || req.admin.permissions.includes('enquiries.manage');
@@ -288,7 +300,8 @@ function registerCrud(path, Model, permission, options = {}) {
     if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
     const created = await Model.create({ ...values, ...(Model === Product ? { createdBy: req.admin._id, updatedBy: req.admin._id } : { createdBy: req.admin._id }) });
     await AuditLog.create({ actor: req.admin._id, action: 'create', resource: path, resourceId: created.id, ip: req.ip });
-    res.status(201).json({ item: created });
+    const sheetsSync = Model === Product ? await exportProductToSheet(created) : undefined;
+    res.status(201).json({ item: created, ...(sheetsSync ? { sheetsSync } : {}) });
   }));
   adminRouter.patch(`${path}/:id`, authorize(permission.edit || permission), handle(async (req, res) => {
     if(Model===Advertisement && req.admin.role!=='super-admin' && await Advertisement.exists({_id:req.params.id,status:'active'}))return res.status(403).json({message:'Only the super administrator can change a live advertisement.'});
@@ -307,7 +320,8 @@ function registerCrud(path, Model, permission, options = {}) {
     const item = await Model.findByIdAndUpdate(req.params.id, { $set: values }, { new: true, runValidators: true });
     if (!item) return res.status(404).json({ message: 'Record not found.' });
     await AuditLog.create({ actor: req.admin._id, action: 'update', resource: path, resourceId: item.id, ip: req.ip });
-    res.json({ item });
+    const sheetsSync = Model === Product ? await exportProductToSheet(item) : undefined;
+    res.json({ item, ...(sheetsSync ? { sheetsSync } : {}) });
   }));
   adminRouter.delete(`${path}/:id`, authorize(permission.delete || permission), handle(async (req, res) => {
     if (Model === Category && await Product.exists({ category: req.params.id, status: { $ne: 'archived' } })) return res.status(409).json({ message: 'This category is still assigned to products. Reassign or archive those products before deleting it.' });
@@ -484,6 +498,18 @@ adminRouter.delete('/media/:id', authorize('media.manage'), handle(async (req, r
   if (item.publicId) await getCloudinary().uploader.destroy(item.publicId, { resource_type: 'image' });
   await item.deleteOne();
   res.status(204).end();
+}));
+
+publicRouter.post('/internal/google-sheets-sync/pull', handle(async (req, res) => {
+  const expected = process.env.GOOGLE_SHEETS_SYNC_SECRET || '';
+  const supplied = typeof req.body?.secret === 'string' ? req.body.secret : '';
+  const expectedBuffer = Buffer.from(expected);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (!expected || expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    return res.status(401).json({ message: 'Invalid sync credentials.' });
+  }
+  const sync = await syncProductsFromSheet();
+  res.json({ success: true, sync });
 }));
 
 router.use(publicRouter);
