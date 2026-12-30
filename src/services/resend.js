@@ -8,6 +8,7 @@ export function requireResendKey() {
 
 export const MAILBOXES = Object.freeze({
   info: 'info@rashidgolo.co.ke',
+  verification: 'verification@rashidgolo.co.ke',
   resetpassword: 'resetpassword@rashidgolo.co.ke',
   support: 'support@rashidgolo.co.ke',
   admin: 'admin@rashidgolo.co.ke',
