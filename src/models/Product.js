@@ -7,6 +7,7 @@ const imageSchema = new mongoose.Schema({
 }, { _id: false });
 
 const productSchema = new mongoose.Schema({
+  subcategory: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', default: null, index: true },
   name: { type: String, required: true, trim: true, maxlength: 160 },
   slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
   category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
@@ -34,5 +35,7 @@ const productSchema = new mongoose.Schema({
 
 productSchema.index({ status: 1, featured: -1, createdAt: -1 });
 productSchema.index({ name: 'text', shortDescription: 'text', description: 'text' });
+
+productSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string', $gt: '' } } });
 
 export default mongoose.model('Product', productSchema);
