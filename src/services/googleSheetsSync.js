@@ -65,15 +65,55 @@ export async function getSheetsSyncStatus() {
     exported: state?.exported || 0, archived: state?.archived || 0, errors: state?.errors || []
   };
 }
+// Accept legacy/customer-facing sheet category labels and resolve them
+// to the canonical parent categories used by the website catalogue.
+const CATEGORY_ALIASES = {
+  'salon-chairs': 'salon-furniture',
+  'wash-stations': 'wash-area',
+  'barber-chairs': 'barber-furniture',
+  'clippers-trimmers': 'clippers-and-barber-tools',
+  'station-furniture': 'barber-furniture',
+  'sterilizers-warmers': 'electrical-equipment',
+  'sterilisers-warmers': 'electrical-equipment',
+  'reception-furniture': 'salon-furniture'
+};
+
+const SUBCATEGORY_ALIASES = {
+  'salon-chairs': 'styling-chairs',
+  'wash-stations': 'shampoo-and-backwash-units',
+  'barber-chairs': 'barber-chairs',
+  'clippers-trimmers': 'clippers',
+  'sterilizers-warmers': 'sterilisers',
+  'sterilisers-warmers': 'sterilisers',
+  'reception-furniture': 'reception-desks'
+};
+
 async function resolveCategory(name, subname) {
   const categoryName = String(name || '').trim();
-  const subcategoryName = String(subname || '').trim();
+  let subcategoryName = String(subname || '').trim();
   if (!categoryName) throw new Error('Every product must have a category.');
-  const category = await Category.findOne({ slug: slugify(categoryName), published: true, parent: null });
+
+  const sourceSlug = slugify(categoryName);
+  const canonicalSlug = CATEGORY_ALIASES[sourceSlug] || sourceSlug;
+  const category = await Category.findOne({
+    slug: canonicalSlug, published: true, parent: null
+  });
   if (!category) throw new Error('Unknown or inactive category: ' + categoryName);
+
+  if (!subcategoryName && SUBCATEGORY_ALIASES[sourceSlug]) {
+    subcategoryName = SUBCATEGORY_ALIASES[sourceSlug];
+  }
   if (!subcategoryName) return { category, subcategory: null };
-  const subcategory = await Category.findOne({ slug: slugify(subcategoryName), published: true, parent: category._id });
-  if (!subcategory) throw new Error('Unknown or inactive subcategory for ' + categoryName + ': ' + subcategoryName);
+
+  const subSlug = slugify(subcategoryName);
+  const subcategory = await Category.findOne({
+    slug: subSlug, published: true, parent: category._id
+  });
+  if (!subcategory) {
+    throw new Error(
+      'Unknown or inactive subcategory for ' + categoryName + ': ' + subcategoryName
+    );
+  }
   return { category, subcategory };
 }
 export async function exportProductToSheet() { return {skipped:true,reason:'Product details are managed in Google Sheets.'}; }
