@@ -1,33 +1,68 @@
 import Product from '../models/Product.js';
 import Category from '../models/Category.js';
-
-const HEADERS = ['code','name','price','originalPrice','keyFeature','shortDescription','specifications','description','category','brand','imageUrl','availability','featured','seoTitle','seoDescription'];
-let lastSync = { status: 'never', lastAttemptAt: null, lastSuccessAt: null, imported: 0, errors: [] };
+import GoogleSheetsSyncState from '../models/GoogleSheetsSyncState.js';
 
 function parseFeatures(value) {
   if (Array.isArray(value)) return value.map(String).map(x => x.trim()).filter(Boolean);
   return String(value || '').split(/[\n;|]/).map(x => x.trim()).filter(Boolean);
 }
-
 function parseSpecifications(value) {
   if (!value) return {};
   if (typeof value === 'object') return value;
-  try { return JSON.parse(String(value)); }
-  catch { return { details: String(value) }; }
+  try { return JSON.parse(String(value)); } catch { return { details: String(value) }; }
 }
-
 function numericOrNull(value) {
   if (value === '' || value === null || value === undefined) return null;
   const parsed = Number(String(value).replace(/[,\s]/g, ''));
   if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Price values must be non-negative numbers.');
   return parsed;
 }
-
 function slugify(value) {
   return String(value || '').trim().toLowerCase().normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
-
+function toSheetRow(product) {
+  const p = product.toObject ? product.toObject() : product;
+  return {
+    code: String(p.code || '').trim(), name: p.name, price: p.price ?? '',
+    originalPrice: p.originalPrice ?? '', keyFeature: (p.keyFeatures || []).join('\n'),
+    shortDescription: p.shortDescription || '', specifications: JSON.stringify(p.specifications || {}),
+    description: p.description || '', category: p.category?.name || p.categoryName || '',
+    brand: p.brand || '', imageUrl: p.images?.find(x => x.isPrimary)?.url || p.images?.[0]?.url || '',
+    availability: p.availability || 'unknown', featured: Boolean(p.featured),
+    seoTitle: p.seoTitle || '', seoDescription: p.seoDescription || ''
+  };
+}
+async function callAppsScript(action, product) {
+  const url = process.env.GOOGLE_SHEETS_SYNC_URL;
+  const secret = process.env.GOOGLE_SHEETS_SYNC_SECRET;
+  if (!url || !secret) throw new Error('Google Sheets sync is not configured. Set GOOGLE_SHEETS_SYNC_URL and GOOGLE_SHEETS_SYNC_SECRET.');
+  const response = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, secret, ...(product ? { product } : {}) }),
+    signal: AbortSignal.timeout(30000), redirect: 'follow'
+  });
+  if (!response.ok) throw new Error(`Google Sheets endpoint returned HTTP ${response.status}.`);
+  const result = await response.json();
+  if (!result?.success) throw new Error(result?.error || 'Google Sheets request failed.');
+  return result;
+}
+async function updateState(patch) {
+  return GoogleSheetsSyncState.findOneAndUpdate(
+    { key: 'google-sheets-products' },
+    { $set: { ...patch, configured: Boolean(process.env.GOOGLE_SHEETS_SYNC_URL && process.env.GOOGLE_SHEETS_SYNC_SECRET) } },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).lean();
+}
+export async function getSheetsSyncStatus() {
+  const state = await GoogleSheetsSyncState.findOne({ key: 'google-sheets-products' }).lean();
+  return {
+    configured: Boolean(process.env.GOOGLE_SHEETS_SYNC_URL && process.env.GOOGLE_SHEETS_SYNC_SECRET),
+    status: state?.status || 'never', lastAttemptAt: state?.lastAttemptAt || null,
+    lastSuccessAt: state?.lastSuccessAt || null, imported: state?.imported || 0,
+    exported: state?.exported || 0, archived: state?.archived || 0, errors: state?.errors || []
+  };
+}
 async function resolveCategory(name) {
   const categoryName = String(name || '').trim();
   if (!categoryName) throw new Error('Every product must have a category.');
@@ -36,57 +71,38 @@ async function resolveCategory(name) {
   if (!category) category = await Category.create({ name: categoryName, slug, published: true });
   return category;
 }
-
-async function callAppsScript(action) {
-  const url = process.env.GOOGLE_SHEETS_SYNC_URL;
-  const secret = process.env.GOOGLE_SHEETS_SYNC_SECRET;
-  if (!url || !secret) throw new Error('Google Sheets sync is not configured. Set GOOGLE_SHEETS_SYNC_URL and GOOGLE_SHEETS_SYNC_SECRET.');
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, secret }),
-    signal: AbortSignal.timeout(30000),
-    redirect: 'follow'
-  });
-  if (!response.ok) throw new Error(`Google Sheets endpoint returned HTTP ${response.status}.`);
-  const result = await response.json();
-  if (!result?.success) throw new Error(result?.error || 'Google Sheets request failed.');
-  return result;
+export async function exportProductToSheet(product) {
+  if (!product?.code || !String(product.code).trim()) return { skipped: true, reason: 'Product has no catalogue code.' };
+  try {
+    const populated = await Product.findById(product._id).populate('category');
+    if (!populated) return { skipped: true, reason: 'Product no longer exists.' };
+    const result = await callAppsScript('upsert', toSheetRow(populated));
+    await updateState({ status: 'success', lastAttemptAt: new Date(), lastSuccessAt: new Date(), exported: 1, errors: [] });
+    return result;
+  } catch (error) {
+    await updateState({ status: 'completed_with_errors', lastAttemptAt: new Date(), errors: [{ code: product.code, message: error.message }].slice(0, 50) });
+    return { synced: false, warning: error.message };
+  }
 }
-
-export function getSheetsSyncStatus() {
-  return {
-    configured: Boolean(process.env.GOOGLE_SHEETS_SYNC_URL && process.env.GOOGLE_SHEETS_SYNC_SECRET),
-    ...lastSync
-  };
-}
-
 export async function syncProductsFromSheet() {
-  lastSync = { ...lastSync, status: 'running', lastAttemptAt: new Date().toISOString(), errors: [] };
+  const attemptAt = new Date();
+  await updateState({ status: 'running', lastAttemptAt: attemptAt, errors: [] });
   try {
     const result = await callAppsScript('list');
     if (!Array.isArray(result.products)) throw new Error('Google Sheets returned an invalid product list.');
-    let imported = 0;
-    const errors = [];
-    const seen = new Set();
-
+    const errors = []; const seen = new Set(); let imported = 0;
     for (const row of result.products) {
       try {
-        const code = String(row.code || '').trim();
-        const name = String(row.name || '').trim();
+        const code = String(row.code || '').trim(); const name = String(row.name || '').trim();
         if (!code || !name) throw new Error('Product code and name are required.');
         if (seen.has(code)) throw new Error(`Duplicate product code in sheet: ${code}`);
         seen.add(code);
         const category = await resolveCategory(row.category);
-        const price = numericOrNull(row.price);
-        const originalPrice = numericOrNull(row.originalPrice);
+        const price = numericOrNull(row.price); const originalPrice = numericOrNull(row.originalPrice);
         const existing = await Product.findOne({ code });
         const imageUrl = String(row.imageUrl || '').trim();
-        const images = imageUrl
-          ? [{ url: imageUrl, alt: name, isPrimary: true }]
-          : (existing?.images || []);
-        const availability = ['unknown','available','unavailable'].includes(String(row.availability || '').toLowerCase())
-          ? String(row.availability).toLowerCase() : 'unknown';
+        const images = imageUrl ? [{ url: imageUrl, alt: name, isPrimary: true }] : (existing?.images || []);
+        const availability = ['unknown','available','unavailable'].includes(String(row.availability || '').toLowerCase()) ? String(row.availability).toLowerCase() : 'unknown';
         const values = {
           name, category: category._id, brand: String(row.brand || ''),
           keyFeatures: parseFeatures(row.keyFeature), shortDescription: String(row.shortDescription || ''),
@@ -94,30 +110,28 @@ export async function syncProductsFromSheet() {
           price, originalPrice, priceOnRequest: price === null, images, availability,
           featured: row.featured === true || String(row.featured).toLowerCase() === 'true',
           seoTitle: String(row.seoTitle || ''), seoDescription: String(row.seoDescription || ''),
-          ...(existing ? {} : { status: 'draft' })
+          catalogueSource: 'google-sheets', ...(existing ? {} : { status: 'draft' })
         };
-        if (existing) {
-          Object.assign(existing, values);
-          await existing.save();
-        } else {
-          await Product.create({ ...values, code, slug: slugify(name) + '-' + slugify(code) });
-        }
-        imported += 1;
-      } catch (error) {
-        errors.push({ code: String(row.code || ''), message: error.message });
+        if (existing) { Object.assign(existing, values); await existing.save(); }
+        else await Product.create({ ...values, code, slug: slugify(name) + '-' + slugify(code) });
+        imported++;
+      } catch (error) { errors.push({ code: String(row.code || ''), message: error.message }); }
+    }
+    // Only archive records previously marked as sheet-managed, and only after a complete, error-free read.
+    let archived = 0;
+    if (!errors.length) {
+      const stale = await Product.find({ catalogueSource: 'google-sheets', code: { $nin: [...seen] }, status: { $ne: 'archived' } }).select('_id');
+      if (stale.length) {
+        const ids = stale.map(x => x._id);
+        const resultArchive = await Product.updateMany({ _id: { $in: ids } }, { $set: { status: 'archived' } });
+        archived = resultArchive.modifiedCount || 0;
       }
     }
-
-    lastSync = {
-      status: errors.length ? 'completed_with_errors' : 'success',
-      lastAttemptAt: lastSync.lastAttemptAt,
-      lastSuccessAt: new Date().toISOString(),
-      imported,
-      errors: errors.slice(0, 50)
-    };
-    return { ...getSheetsSyncStatus(), sheetCount: result.products.length };
+    const status = errors.length ? 'completed_with_errors' : 'success';
+    const state = await updateState({ status, lastAttemptAt: attemptAt, lastSuccessAt: new Date(), imported, archived, errors: errors.slice(0, 50) });
+    return { configured: state.configured, status: state.status, lastAttemptAt: state.lastAttemptAt, lastSuccessAt: state.lastSuccessAt, imported, archived, errors: state.errors, sheetCount: result.products.length };
   } catch (error) {
-    lastSync = { ...lastSync, status: 'failed', errors: [{ message: error.message }] };
+    await updateState({ status: 'failed', lastAttemptAt: attemptAt, errors: [{ message: error.message }] });
     throw error;
   }
 }
