@@ -80,6 +80,8 @@ function normalizeProductImages(input) {
   });
 }
 
+function productAvailability(value) { return ['in_stock','available'].includes(value) ? 'in_stock' : 'out_of_stock'; }
+function publicProduct(item) { return item ? { ...item, availability: productAvailability(item.availability) } : item; }
 function itemResponse(items, total, page, limit) {
   return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
@@ -190,13 +192,13 @@ publicRouter.get('/products', handle(async (req, res) => {
   if (req.query.q) filter.$text = { $search: String(req.query.q).slice(0, 80) };
   const [items, total] = await Promise.all([Product.find(filter).populate({ path: 'category', select: 'name slug' }).populate({ path: 'subcategory', select: 'name slug parent' }).sort({ featured: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Product.countDocuments(filter)]);
   res.set('Cache-Control', 'no-cache');
-  res.json(itemResponse(items, total, page, limit));
+  res.json(itemResponse(items.map(publicProduct), total, page, limit));
 }));
 publicRouter.get('/products/:slug', handle(async (req, res) => {
   const item = await Product.findOne({ slug: req.params.slug, status: 'published' }).populate({ path: 'category', select: 'name slug' }).lean();
   if (!item) return res.status(404).json({ message: 'Product not found.' });
   res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-  res.json({ item });
+  res.json({ item: publicProduct(item) });
 }));
 publicRouter.get('/categories', handle(async (_req, res) => {
   const now = new Date(); const items = await Category.find({ published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).sort({ sortOrder: 1, name: 1 }).lean();
@@ -253,7 +255,7 @@ publicRouter.post('/orders/quote', optionalCustomer, handle(async (req, res) => 
   for (const item of body.items) quantities.set(item.slug, Math.min(100, (quantities.get(item.slug) || 0) + item.quantity));
   const products = await Product.find({ slug: { $in: [...quantities.keys()] }, status: 'published' }).select('name slug price priceOnRequest availability').lean();
   if (products.length !== quantities.size) return res.status(400).json({ message: 'Some products are no longer available to add to a quote. Refresh your cart and try again.' });
-  if (products.some((product) => product.availability === 'unavailable')) return res.status(409).json({ message: 'One or more selected products are marked unavailable. Please update your cart.' });
+  if (products.some((product) => productAvailability(product.availability) === 'out_of_stock')) return res.status(409).json({ message: 'One or more selected products are marked unavailable. Please update your cart.' });
   const orderItems = products.map((product) => ({ product: product._id, slug: product.slug, name: product.name, quantity: quantities.get(product.slug), unitPrice: product.priceOnRequest ? null : product.price, priceOnRequest: product.priceOnRequest || product.price == null }));
   const signature = orderItems.map((item) => `${item.slug}:${item.quantity}`).sort().join('|');
   const recentOrders = await Order.find({ phone: body.phone, createdAt: { $gte: new Date(Date.now() - 60_000) } }).select('reference items').lean();
@@ -314,7 +316,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.q) filter.$or = [{ name: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }, { title: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }];
     const [items, total] = await Promise.all([Model.find(filter).populate(populate).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Model.countDocuments(filter)]);
-    res.json(itemResponse(items, total, page, limit));
+    res.json(itemResponse(Model === Product ? items.map(publicProduct) : items, total, page, limit));
   }));
   adminRouter.post(path, authorize(permission.create || permission), handle(async (req, res) => {
     const body = safeObject(req.body);
