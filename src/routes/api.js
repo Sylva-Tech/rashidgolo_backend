@@ -375,7 +375,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product) {
       if (typeof values.specifications === 'string') { try { values.specifications = JSON.parse(values.specifications); } catch { return res.status(400).json({ message: 'Specifications must contain valid JSON.' }); } }
       if (values.images !== undefined) { try { values.images = normalizeProductImages(values.images); } catch (error) { return res.status(400).json({ message: error.message }); } }
-      if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
+      if (values.originalPrice === '' || values.originalPrice === null) delete values.originalPrice; else if (values.originalPrice !== undefined) values.originalPrice = Number(values.originalPrice);
       values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.status && values.status !== 'archived') values.adminArchived = false; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
       // A product edit must only update fields supplied for that product. Never let omitted form fields clear another pricing field.
       for (const [key, value] of Object.entries(values)) if (value === undefined) delete values[key];

@@ -137,12 +137,15 @@ export async function syncProductsFromSheet() {
         const brandName = String(row.brand || '').trim();
         const brand = brandName ? await Brand.findOne({ slug: slugify(brandName) }) : null;
         if (brandName && !brand) throw new Error('Unknown brand: ' + brandName);
-        const price = numericOrNull(row.price); const originalPrice = numericOrNull(row.originalPrice);
+        const price = numericOrNull(row.price); const sheetOriginalPrice = numericOrNull(row.originalPrice);
         if (price !== null && price <= 0) throw new Error('Selling price must be greater than zero.');
-        if (price !== null && originalPrice !== null && originalPrice < price) throw new Error('Original price cannot be lower than selling price.');
+        
         const matches = await Product.find({ code }).select('_id').limit(2);
         if (matches.length > 1) throw new Error(`This product code already exists on multiple website products: ${code}`);
         const existing = matches[0] ? await Product.findById(matches[0]._id) : null;
+        // An empty spreadsheet cell means no discount change, not delete the saved discount.
+        const originalPrice = sheetOriginalPrice ?? existing?.originalPrice ?? null;
+        if (price !== null && originalPrice !== null && originalPrice < price) throw new Error('Original price cannot be lower than selling price. Update the original price explicitly.');
         const imageUrl = String(row.imageUrl || '').trim();
         const images = imageUrl ? [{ url: imageUrl, alt: name, isPrimary: true }] : (existing?.images || []);
         const stock = String(row.availability || '').trim().toLowerCase();
