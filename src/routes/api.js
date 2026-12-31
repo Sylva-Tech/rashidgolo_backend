@@ -221,9 +221,43 @@ publicRouter.get('/products/:slug', handle(async (req, res) => {
   res.set('Cache-Control', 'no-store, max-age=0');
   res.json({ item: publicProduct(item) });
 }));
+const CORE_MAIN_CATEGORIES = [
+  'Barber Furniture',
+  'Salon Furniture',
+  'Wash Area',
+  'Mirrors and Lighting',
+  'Electrical Equipment',
+  'Clippers and Barber Tools',
+  'Spa and Massage',
+  'Hair Products',
+  'Skin and Spa Supplies',
+  'Nail Care Equipment',
+  'Makeup & Cosmetics',
+  'Salon Reception Furniture'
+];
+const categorySlug = name => name.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
 publicRouter.get('/categories', handle(async (_req, res) => {
-  const now = new Date(); const items = await Category.find({ published: true, $and: [{ $or: [{ startsAt: null }, { startsAt: { $lte: now } }] }, { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }] }).sort({ sortOrder: 1, name: 1 }).lean();
-  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  // Ensure the agreed 12 main shop categories exist. This is additive and never
+  // modifies, deletes, or reparents existing categories or their products.
+  await Promise.all(CORE_MAIN_CATEGORIES.map((name, index) => {
+    const slug = categorySlug(name);
+    return Category.updateOne(
+      { slug, parent: null },
+      { $setOnInsert: { name, slug, parent: null, sortOrder: index + 1, published: true, description: '' } },
+      { upsert: true }
+    );
+  }));
+
+  const now = new Date();
+  const items = await Category.find({
+    published: true,
+    $and: [
+      { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
+      { $or: [{ endsAt: null }, { endsAt: { $gt: now } }] }
+    ]
+  }).sort({ sortOrder: 1, name: 1 }).lean();
+  res.set('Cache-Control', 'no-store, max-age=0');
   res.json({ items });
 }));
 publicRouter.get('/categories/:slug', handle(async (req, res) => {
