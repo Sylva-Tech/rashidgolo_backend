@@ -357,6 +357,8 @@ function registerCrud(path, Model, permission, options = {}) {
       if (values.images !== undefined) { try { values.images = normalizeProductImages(values.images); } catch (error) { return res.status(400).json({ message: error.message }); } }
       if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
       values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.status && values.status !== 'archived') values.adminArchived = false; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
+      // A product edit must only update fields supplied for that product. Never let omitted form fields clear another pricing field.
+      for (const [key, value] of Object.entries(values)) if (value === undefined) delete values[key];
     }
     for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
     for (const key of ['priority','sortOrder']) if (key in values) values[key] = Number(values[key]) || 0;
