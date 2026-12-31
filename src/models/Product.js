@@ -24,7 +24,7 @@ const productSchema = new mongoose.Schema({
   originalPrice: { type: Number, min: 0, default: null },
   priceOnRequest: { type: Boolean, default: true },
   images: { type: [imageSchema], default: [] },
-  availability: { type: String, enum: ['in_stock', 'out_of_stock', 'unknown', 'available', 'unavailable'], default: 'out_of_stock', set: value => ({ available: 'in_stock', unavailable: 'out_of_stock', unknown: 'out_of_stock' }[value] || value) },
+  availability: { type: String, enum: ['in_stock', 'low_stock', 'out_of_stock', 'unknown', 'available', 'unavailable'], default: 'out_of_stock', set: value => ({ available: 'in_stock', unavailable: 'out_of_stock', unknown: 'out_of_stock' }[value] || value) },
   featured: { type: Boolean, default: false },
   featuredOverride: { type: Boolean, default: null },
   adminArchived: { type: Boolean, default: false },
