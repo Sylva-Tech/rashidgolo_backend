@@ -333,7 +333,7 @@ adminRouter.get('/dashboard', handle(async (req, res) => {
 function registerCrud(path, Model, permission, options = {}) {
   const { publicFilter, populate = '', allowed = [], makeSlug = true, softDelete = false } = options;
   adminRouter.get(path, authorize(permission.view || permission), handle(async (req, res) => {
-    const { page, limit } = paging(req); const filter = Model === Product ? { status: { $ne: 'archived' } } : {};
+    const { page, limit: requestedLimit } = paging(req); const limit = Model === Category ? Math.min(100, Number(req.query.limit) || 100) : requestedLimit; const filter = Model === Product ? { status: { $ne: 'archived' } } : {};
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.q) filter.$or = [{ name: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }, { title: { $regex: String(req.query.q).slice(0, 60), $options: 'i' } }];
     const [items, total] = await Promise.all([Model.find(filter).populate(populate).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Model.countDocuments(filter)]);
