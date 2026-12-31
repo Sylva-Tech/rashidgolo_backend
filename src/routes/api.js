@@ -453,6 +453,7 @@ adminRouter.patch('/home-panels/:panel', handle(async (req, res) => {
   if (!requirePanelPermission(req, res, permissions.edit)) return;
   const body = validate(z.object({
     enabled: z.boolean().optional(),
+    selectionMode: z.enum(['all', 'selected']).optional(),
     productIds: z.array(z.string().max(64)).max(100).optional(),
     categoryIds: z.array(z.string().max(64)).max(100).optional(),
     startsAt: z.string().datetime().nullable().optional(),
@@ -461,7 +462,10 @@ adminRouter.patch('/home-panels/:panel', handle(async (req, res) => {
     sortOrder: z.number().int().min(0).max(100).optional()
   }).strict(), req.body);
   const key = 'homePanels.' + req.params.panel;
-  const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: { [key]: body }, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
+  // Update only the submitted fields on this panel; preserve sibling panels and existing panel fields.
+  if (body.productIds && !body.selectionMode) body.selectionMode = body.productIds.length ? 'selected' : 'all';
+  const updates = Object.fromEntries(Object.entries(body).map(([field, value]) => [key + '.' + field, value]));
+  const settings = await WebsiteSettings.findOneAndUpdate({ key: 'main' }, { $set: updates, $setOnInsert: { key: 'main' } }, { new: true, upsert: true, runValidators: true });
   await AuditLog.create({ actor: req.admin._id, action: 'update-home-panel', resource: req.params.panel, ip: req.ip });
   res.json({ panel: req.params.panel, config: settings.homePanels?.[req.params.panel] || body });
 }));
