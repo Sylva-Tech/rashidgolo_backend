@@ -243,7 +243,7 @@ publicRouter.get('/categories', handle(async (_req, res) => {
   await Promise.all(CORE_MAIN_CATEGORIES.map((name, index) => {
     const slug = categorySlug(name);
     return Category.updateOne(
-      { slug, parent: null },
+      { slug },
       { $setOnInsert: { name, slug, parent: null, sortOrder: index + 1, published: true, description: '' } },
       { upsert: true }
     );
