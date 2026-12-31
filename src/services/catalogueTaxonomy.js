@@ -86,11 +86,13 @@ export async function ensureCatalogueTaxonomy() {
     {$set:{name:'Manicure and Pedicure',parent:nailParent._id,published:true,redirectTo:null}},
     {upsert:true,new:true,setDefaultsOnInsert:true}
   );
-  await Product.updateMany({category:manicure._id},{$set:{category:nailParent._id,subcategory:manicure._id}});
+  await Product.updateMany({category:manicure._id,subcategory:null},{$set:{category:nailParent._id,subcategory:manicure._id}});
+  await Product.updateMany({category:manicure._id},{$set:{category:nailParent._id}});
   const oldNails = await Category.findOne({slug:'nails-manicure-and-pedicure'});
   if (oldNails && String(oldNails._id) !== String(manicure._id)) {
     await Category.updateMany({parent:oldNails._id},{$set:{parent:manicure._id}});
-    await Product.updateMany({category:oldNails._id},{$set:{category:nailParent._id,subcategory:manicure._id}});
+    await Product.updateMany({category:oldNails._id,subcategory:null},{$set:{category:nailParent._id,subcategory:manicure._id}});
+    await Product.updateMany({category:oldNails._id},{$set:{category:nailParent._id}});
     await Product.updateMany({subcategory:oldNails._id},{$set:{category:nailParent._id,subcategory:manicure._id}});
     await Category.updateOne({_id:oldNails._id},{$set:{published:false,redirectTo:manicure._id,parent:null}});
   }
