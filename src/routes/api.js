@@ -344,6 +344,8 @@ function registerCrud(path, Model, permission, options = {}) {
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
     if(Model===Advertisement && values.status==='active' && req.admin.role!=='super-admin')return res.status(403).json({message:'Only the super administrator can approve and publish advertisements.'});
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
+    if (Model === Category && values.image?.url && !/^https:\/\//i.test(values.image.url)) return res.status(400).json({message:'Category image must be a valid HTTPS image URL.'});
+    if (Model === Category && values.description?.length > 160) return res.status(400).json({message:'Category description must be 160 characters or fewer.'});
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
       if (typeof values.specifications === 'string') { try { values.specifications = JSON.parse(values.specifications); } catch { return res.status(400).json({ message: 'Specifications must contain valid JSON.' }); } }
