@@ -64,6 +64,8 @@ export const catalogueCategories = {
     "Hair Colour",
     "Styling Products"
   ],
+  "Makeup & Cosmetics": [],
+  "Salon Reception Furniture": [],
   "Skin and Spa Supplies": [
     "Massage Oils",
     "Scrubs",
@@ -72,7 +74,7 @@ export const catalogueCategories = {
   ]
 };
 export const catalogueBrands = ["Wahl","Andis","BaByliss PRO","Oster","Moser","Kemei","VGR","Panasonic","GHD","Ceriotti","Takara Belmont","Unbranded"];
-const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const slugify = value => value.toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 export async function ensureCatalogueTaxonomy() {
   // Consolidate both historical nail category slugs into the storefront taxonomy.
   // Preserve category documents and old URLs, and migrate references before redirecting.
@@ -100,15 +102,34 @@ export async function ensureCatalogueTaxonomy() {
   for (const [name, children] of Object.entries(catalogueCategories)) {
     const slug = slugify(name);
     const parent = await Category.findOneAndUpdate({slug}, {$setOnInsert:{name,slug,parent:null,published:true,sortOrder:order++}}, {upsert:true,new:true,setDefaultsOnInsert:true});
-    if (parent.parent) throw new Error('Catalogue category slug is already assigned to a subcategory: '+slug);
+    // The storefront taxonomy is authoritative. Repair historical placement before
+    // validating it, keeping the existing document IDs and product assignments.
+    if (parent.parent || parent.redirectTo || !parent.published) {
+      await Category.updateOne({_id:parent._id},{$set:{parent:null,redirectTo:null,published:true}});
+    }
     for (const child of children) {
       const childSlug = slugify(child);
       const existing = await Category.findOne({slug:childSlug});
-      // Older catalogue versions created some subcategories as top-level categories.
-      // Reuse the same document so existing product references remain valid.
-      if (existing && !existing.parent && String(existing._id) !== String(parent._id)) await Category.updateOne({_id:existing._id},{$set:{parent:parent._id}});
-      else if (existing && String(existing.parent) !== String(parent._id)) throw new Error('Catalogue subcategory slug conflict: '+childSlug);
-      await Category.updateOne({slug:childSlug},{$setOnInsert:{name:child,slug:childSlug,parent:parent._id,published:true}},{upsert:true,setDefaultsOnInsert:true});
+      if (existing) {
+        if (String(existing._id) === String(parent._id)) {
+          throw new Error('Catalogue taxonomy contains a self-referencing slug: '+childSlug);
+        }
+        // Promote any descendants of a wrongly nested child to its intended parent,
+        // so products never retain an inaccessible third-level category.
+        const descendants = await Category.find({parent:existing._id}).select('_id');
+        for (const descendant of descendants) {
+          await Product.updateMany({subcategory:descendant._id},{$set:{category:parent._id,subcategory:existing._id}});
+          await Product.updateMany({category:descendant._id},{$set:{category:parent._id,subcategory:existing._id}});
+          await Category.updateOne({_id:descendant._id},{$set:{parent:parent._id}});
+        }
+        if (String(existing.parent) !== String(parent._id) || existing.redirectTo || !existing.published) {
+          await Category.updateOne({_id:existing._id},{$set:{parent:parent._id,redirectTo:null,published:true}});
+        }
+        await Product.updateMany({subcategory:existing._id},{$set:{category:parent._id}});
+        await Product.updateMany({category:existing._id},{$set:{category:parent._id,subcategory:existing._id}});
+      } else {
+        await Category.updateOne({slug:childSlug},{$setOnInsert:{name:child,slug:childSlug,parent:parent._id,published:true}},{upsert:true,setDefaultsOnInsert:true});
+      }
     }
   }
   const legacy = {
