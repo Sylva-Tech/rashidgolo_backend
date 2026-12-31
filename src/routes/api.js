@@ -62,6 +62,24 @@ function validate(schema, body) {
   return result.data;
 }
 
+function normalizeProductImages(input) {
+  const message = 'Provide between 1 and 5 valid HTTP(S) image links, separated by commas or new lines.';
+  if (typeof input === 'string') {
+    const text = input.trim();
+    if (text.startsWith('[') || text.startsWith('{')) {
+      try { input = JSON.parse(text); } catch { throw new Error(message); }
+    } else input = text.split(/[\r\n,]+/).map(url => url.trim()).filter(Boolean);
+  }
+  if (!Array.isArray(input) || input.length < 1 || input.length > 5) throw new Error(message);
+  return input.map((entry, index) => {
+    const image = typeof entry === 'string' ? { url: entry } : entry;
+    if (!image || typeof image.url !== 'string') throw new Error(message);
+    const url = image.url.trim();
+    try { const parsed = new URL(url); if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(); } catch { throw new Error(message); }
+    return { url, alt: typeof image.alt === 'string' ? image.alt : '', isPrimary: typeof entry === 'string' ? index === 0 : Boolean(image.isPrimary) };
+  });
+}
+
 function itemResponse(items, total, page, limit) {
   return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
@@ -305,8 +323,8 @@ function registerCrud(path, Model, permission, options = {}) {
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
-      for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
-      if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
+      if (typeof values.specifications === 'string') { try { values.specifications = JSON.parse(values.specifications); } catch { return res.status(400).json({ message: 'Specifications must contain valid JSON.' }); } }
+      if (values.images !== undefined) { try { values.images = normalizeProductImages(values.images); } catch (error) { return res.status(400).json({ message: error.message }); } }
       if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
       values.priceOnRequest = parseBoolean(values.priceOnRequest); values.featured = parseBoolean(values.featured); if (values.price === '' || values.priceOnRequest) values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.category) values.category = String(values.category);
     }
@@ -319,6 +337,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product && values.originalPrice != null && values.price != null && values.originalPrice < values.price) return res.status(400).json({ message: 'Original price cannot be lower than selling price.' });
     if (Model === Product && values.status === 'published' && (!Number.isFinite(values.price) || values.price <= 0)) return res.status(400).json({ message: 'A positive selling price is required to publish a product.' });
     if (values.status && !['draft','published','archived','scheduled','active','inactive'].includes(values.status)) return res.status(400).json({ message: 'Invalid status.' });
+    if (Model === Product && values.images === undefined) return res.status(400).json({ message: 'Provide between 1 and 5 valid HTTP(S) image links.' });
     const created = await Model.create({ ...values, ...(Model === Product ? { createdBy: req.admin._id, updatedBy: req.admin._id } : { createdBy: req.admin._id }) });
     await AuditLog.create({ actor: req.admin._id, action: 'create', resource: path, resourceId: created.id, ip: req.ip });
     const sheetsSync = Model === Product ? await exportProductToSheet(created) : undefined;
@@ -331,8 +350,8 @@ function registerCrud(path, Model, permission, options = {}) {
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
-      for (const key of ['images','specifications']) if (typeof values[key] === 'string') { try { values[key] = JSON.parse(values[key]); } catch { return res.status(400).json({ message: `${key} must contain valid JSON.` }); } }
-      if (values.images && (!Array.isArray(values.images) || values.images.length > 10 || values.images.some((image) => typeof image.url !== 'string' || !/^https?:\/\//i.test(image.url)))) return res.status(400).json({ message: 'Product images must be an array of up to 10 images with valid HTTP(S) URLs.' });
+      if (typeof values.specifications === 'string') { try { values.specifications = JSON.parse(values.specifications); } catch { return res.status(400).json({ message: 'Specifications must contain valid JSON.' }); } }
+      if (values.images !== undefined) { try { values.images = normalizeProductImages(values.images); } catch (error) { return res.status(400).json({ message: error.message }); } }
       if (values.originalPrice !== undefined) values.originalPrice = values.originalPrice === '' || values.originalPrice === null ? null : Number(values.originalPrice);
       values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.status && values.status !== 'archived') values.adminArchived = false; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
     }
