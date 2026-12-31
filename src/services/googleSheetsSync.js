@@ -68,6 +68,13 @@ export async function getSheetsSyncStatus() {
 // Accept legacy/customer-facing sheet category labels and resolve them
 // to the canonical parent categories used by the website catalogue.
 const CATEGORY_ALIASES = {
+  'barber-chairs-and-jumbo-seats': 'barber-furniture',
+  'salon-styling-chairs': 'salon-furniture',
+  'shampoo-and-backwash-units': 'wash-area',
+  'led-mirrors': 'mirrors-and-lighting',
+  'hood-dryers': 'electrical-equipment',
+  'massage-beds-and-pedicure-chairs': 'spa-and-massage',
+  'clippers-guards-and-barber-accessories': 'clippers-and-barber-tools',
   'salon-chairs': 'salon-furniture',
   'wash-stations': 'wash-area',
   'barber-chairs': 'barber-furniture',
@@ -79,6 +86,13 @@ const CATEGORY_ALIASES = {
 };
 
 const SUBCATEGORY_ALIASES = {
+  'barber-chairs-and-jumbo-seats': 'barber-chairs',
+  'salon-styling-chairs': 'styling-chairs',
+  'shampoo-and-backwash-units': 'shampoo-and-backwash-units',
+  'led-mirrors': 'led-mirrors',
+  'hood-dryers': 'hood-dryers',
+  'massage-beds-and-pedicure-chairs': 'massage-beds',
+  'clippers-guards-and-barber-accessories': 'clippers',
   'salon-chairs': 'styling-chairs',
   'wash-stations': 'shampoo-and-backwash-units',
   'barber-chairs': 'barber-chairs',
