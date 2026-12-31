@@ -76,6 +76,20 @@ export async function ensureCatalogueTaxonomy() {
   let order = 0;
   for (const [name, children] of Object.entries(catalogueCategories)) {
     const slug = slugify(name);
+    // Recover the canonical main category from the older Nail Care Equipment child.
+    // Keep the same document and its product references; never silently promote
+    // a similarly named category from an unrelated parent.
+    if (slug === 'manicure-and-pedicure') {
+      const existing = await Category.findOne({slug});
+      if (existing?.parent) {
+        const previousParent = await Category.findById(existing.parent).select('slug');
+        if (previousParent?.slug !== 'nail-care-equipment' || existing.name !== name) {
+          throw new Error('Cannot safely promote conflicting catalogue category: '+slug);
+        }
+        await Category.updateOne({_id:existing._id,parent:existing.parent},{$set:{parent:null,published:true}});
+        await Product.updateMany({subcategory:existing._id},{$set:{category:existing._id,subcategory:null}});
+      }
+    }
     const parent = await Category.findOneAndUpdate({slug}, {$setOnInsert:{name,slug,parent:null,published:true,sortOrder:order++}}, {upsert:true,new:true,setDefaultsOnInsert:true});
     if (parent.parent) throw new Error('Catalogue category slug is already assigned to a subcategory: '+slug);
     for (const child of children) {
