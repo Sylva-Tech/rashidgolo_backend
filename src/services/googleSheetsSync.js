@@ -103,13 +103,26 @@ const SUBCATEGORY_ALIASES = {
   'reception-furniture': 'reception-desks'
 };
 
+// Explicit compatibility for legacy spreadsheet labels whose canonical child belongs
+// to a different storefront parent. Do not silently remap arbitrary invalid pairs.
+const SHEET_CATEGORY_PAIRS = {
+  'mirrors-and-lighting:styling-stations': ['salon-furniture', 'styling-stations'],
+  'barber-furniture:trolleys': ['salon-furniture', 'trolleys'],
+  'salon-reception-furniture:waiting-chairs': ['barber-furniture', 'waiting-chairs']
+};
+const isBlankCategoryCell = value => !value || /^[-–—]+$/.test(value);
+const BRAND_ALIASES = { jumbo: 'unbranded' };
+
 async function resolveCategory(name, subname) {
   const categoryName = String(name || '').trim();
   let subcategoryName = String(subname || '').trim();
   if (!categoryName) throw new Error('Every product must have a category.');
 
   const sourceSlug = slugify(categoryName);
-  const canonicalSlug = CATEGORY_ALIASES[sourceSlug] || sourceSlug;
+  let canonicalSlug = CATEGORY_ALIASES[sourceSlug] || sourceSlug;
+  if (isBlankCategoryCell(subcategoryName)) subcategoryName = '';
+  const pair = SHEET_CATEGORY_PAIRS[sourceSlug + ':' + slugify(subcategoryName)];
+  if (pair) { canonicalSlug = pair[0]; subcategoryName = pair[1]; }
   const category = await Category.findOne({
     slug: canonicalSlug, published: true, parent: null
   });
@@ -150,7 +163,7 @@ export async function syncProductsFromSheet() {
         seen.add(code);
         const { category, subcategory } = await resolveCategory(row.category, row.subcategory);
         const brandName = String(row.brand || '').trim();
-        const brand = brandName ? await Brand.findOne({ slug: slugify(brandName) }) : null;
+        const brand = brandName ? await Brand.findOne({ slug: BRAND_ALIASES[slugify(brandName)] || slugify(brandName) }) : null;
         if (brandName && !brand) throw new Error('Unknown brand: ' + brandName);
         const price = numericOrNull(row.price); const sheetOriginalPrice = numericOrNull(row.originalPrice);
         if (price !== null && price <= 0) throw new Error('Selling price must be greater than zero.');
