@@ -71,6 +71,20 @@ export const catalogueCategories = {
   ]
 };
 export const catalogueBrands = ["Wahl","Andis","BaByliss PRO","Oster","Moser","Kemei","VGR","Panasonic","GHD","Ceriotti","Takara Belmont","Unbranded"];
+const categoryDescriptions = {
+  "Barber Chairs": "Hydraulic and reclining chairs for a comfortable cut and shave.",
+  "Barber Furniture": "Waiting benches, stools and seating for your barbershop.",
+  "Barber Stations": "Mirrors, shelves and counters that keep your workspace organised.",
+  "Blades": "Replacement blades for clippers and trimmers.",
+  "Brushes": "Fade brushes, neck dusters and styling brushes.",
+  "Capes": "Cutting capes that help keep clients clean and comfortable.",
+  "Clippers": "Clippers and trimmers for cutting, fading and detailing.",
+  "Combs": "Cutting, tapering and styling combs.",
+  "Conditioner": "Conditioning treatments for salon hair care.",
+  "Curlers": "Curling irons, rollers and styling wands.",
+  "Disposables": "Neck strips, gloves, pouches and other single-use supplies.",
+  "Facial Beds": "Adjustable beds for facial and spa treatments."
+};
 const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 export async function ensureCatalogueTaxonomy() {
   let order = 0;
@@ -87,6 +101,9 @@ export async function ensureCatalogueTaxonomy() {
       else if (existing && String(existing.parent) !== String(parent._id)) throw new Error('Catalogue subcategory slug conflict: '+childSlug);
       await Category.updateOne({slug:childSlug},{$setOnInsert:{name:child,slug:childSlug,parent:parent._id,published:true}},{upsert:true,setDefaultsOnInsert:true});
     }
+  }
+  for (const [name, description] of Object.entries(categoryDescriptions)) {
+    await Category.updateOne({slug:slugify(name), $or:[{description:''},{description:null}]},{$set:{description}});
   }
   const legacy = {
     'barber-chairs-and-jumbo-seats':['barber-furniture','barber-chairs'],
