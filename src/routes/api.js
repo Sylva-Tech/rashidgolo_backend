@@ -81,8 +81,28 @@ function normalizeProductImages(input) {
 }
 
 function productAvailability(value) { return ['in_stock','available','low_stock'].includes(value) ? (value === 'low_stock' ? 'low_stock' : 'in_stock') : 'out_of_stock'; }
-function productDiscountPercent(item) { const price = Number(item?.price); const original = Number(item?.originalPrice); return Number.isFinite(price) && price > 0 && Number.isFinite(original) && original > price ? Math.round(((original - price) / original) * 100) : 0; }
-function publicProduct(item) { return item ? { ...item, availability: productAvailability(item.availability), discountPercent: productDiscountPercent(item) } : item; }
+function priceValue(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = typeof value === 'number' ? value : Number(String(value).replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+function productPricing(item) {
+  const salePrice = priceValue(item?.price);
+  const regularPrice = priceValue(item?.originalPrice);
+  const hasDiscount = salePrice !== null && regularPrice !== null && regularPrice > salePrice;
+  return {
+    salePrice,
+    regularPrice: hasDiscount ? regularPrice : null,
+    hasDiscount,
+    discountPercent: hasDiscount ? Math.min(99, Math.round(((regularPrice - salePrice) / regularPrice) * 100)) : 0,
+    savingsAmount: hasDiscount ? regularPrice - salePrice : 0
+  };
+}
+function publicProduct(item) {
+  if (!item) return item;
+  const pricing = productPricing(item);
+  return { ...item, price: pricing.salePrice, originalPrice: pricing.regularPrice, ...pricing, availability: productAvailability(item.availability) };
+}
 function itemResponse(items, total, page, limit) {
   return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
@@ -198,7 +218,7 @@ publicRouter.get('/products', handle(async (req, res) => {
 publicRouter.get('/products/:slug', handle(async (req, res) => {
   const item = await Product.findOne({ slug: req.params.slug, status: 'published' }).populate({ path: 'category', select: 'name slug' }).lean();
   if (!item) return res.status(404).json({ message: 'Product not found.' });
-  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.set('Cache-Control', 'no-store, max-age=0');
   res.json({ item: publicProduct(item) });
 }));
 publicRouter.get('/categories', handle(async (_req, res) => {
