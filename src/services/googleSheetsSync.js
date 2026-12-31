@@ -86,13 +86,10 @@ const CATEGORY_ALIASES = {
 };
 
 const SUBCATEGORY_ALIASES = {
-  'barber-chairs-and-jumbo-seats': 'barber-chairs',
   'salon-styling-chairs': 'styling-chairs',
   'shampoo-and-backwash-units': 'shampoo-and-backwash-units',
   'led-mirrors': 'led-mirrors',
   'hood-dryers': 'hood-dryers',
-  'massage-beds-and-pedicure-chairs': 'massage-beds',
-  'clippers-guards-and-barber-accessories': 'clippers',
   'salon-chairs': 'styling-chairs',
   'wash-stations': 'shampoo-and-backwash-units',
   'barber-chairs': 'barber-chairs',
