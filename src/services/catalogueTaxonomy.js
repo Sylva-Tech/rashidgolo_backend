@@ -64,6 +64,8 @@ export const catalogueCategories = {
     "Hair Colour",
     "Styling Products"
   ],
+  "Makeup & Cosmetics": [],
+  "Salon Reception Furniture": [],
   "Skin and Spa Supplies": [
     "Massage Oils",
     "Scrubs",
@@ -72,7 +74,7 @@ export const catalogueCategories = {
   ]
 };
 export const catalogueBrands = ["Wahl","Andis","BaByliss PRO","Oster","Moser","Kemei","VGR","Panasonic","GHD","Ceriotti","Takara Belmont","Unbranded"];
-const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const slugify = value => value.toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 export async function ensureCatalogueTaxonomy() {
   // Consolidate both historical nail category slugs into the storefront taxonomy.
   // Preserve category documents and old URLs, and migrate references before redirecting.
