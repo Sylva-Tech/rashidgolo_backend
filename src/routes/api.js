@@ -81,7 +81,8 @@ function normalizeProductImages(input) {
 }
 
 function productAvailability(value) { return ['in_stock','available','low_stock'].includes(value) ? (value === 'low_stock' ? 'low_stock' : 'in_stock') : 'out_of_stock'; }
-function publicProduct(item) { return item ? { ...item, availability: productAvailability(item.availability) } : item; }
+function productDiscountPercent(item) { const price = Number(item?.price); const original = Number(item?.originalPrice); return Number.isFinite(price) && price > 0 && Number.isFinite(original) && original > price ? Math.round(((original - price) / original) * 100) : 0; }
+function publicProduct(item) { return item ? { ...item, availability: productAvailability(item.availability), discountPercent: productDiscountPercent(item) } : item; }
 function itemResponse(items, total, page, limit) {
   return { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
