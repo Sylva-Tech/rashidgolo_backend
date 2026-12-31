@@ -68,6 +68,8 @@ export async function getSheetsSyncStatus() {
 // Accept legacy/customer-facing sheet category labels and resolve them
 // to the canonical parent categories used by the website catalogue.
 const CATEGORY_ALIASES = {
+  'nails-manicure-and-pedicure': 'nail-care-equipment',
+  'manicure-and-pedicure': 'nail-care-equipment',
   'barber-chairs-and-jumbo-seats': 'barber-furniture',
   'salon-styling-chairs': 'salon-furniture',
   'shampoo-and-backwash-units': 'wash-area',
@@ -86,6 +88,8 @@ const CATEGORY_ALIASES = {
 };
 
 const SUBCATEGORY_ALIASES = {
+  'nails-manicure-and-pedicure': 'manicure-and-pedicure',
+  'manicure-and-pedicure': 'manicure-and-pedicure',
   'salon-styling-chairs': 'styling-chairs',
   'shampoo-and-backwash-units': 'shampoo-and-backwash-units',
   'led-mirrors': 'led-mirrors',

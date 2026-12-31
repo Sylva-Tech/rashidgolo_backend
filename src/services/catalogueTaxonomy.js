@@ -50,7 +50,8 @@ export const catalogueCategories = {
     "Facial Equipment",
     "Wax Heaters"
   ],
-  "Manicure and Pedicure": [
+  "Nail Care Equipment": [
+    "Manicure and Pedicure",
     "Pedicure Chairs",
     "Nail Tables",
     "Nail Lamps",
@@ -73,23 +74,31 @@ export const catalogueCategories = {
 export const catalogueBrands = ["Wahl","Andis","BaByliss PRO","Oster","Moser","Kemei","VGR","Panasonic","GHD","Ceriotti","Takara Belmont","Unbranded"];
 const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 export async function ensureCatalogueTaxonomy() {
+  // Consolidate both historical nail category slugs into the storefront taxonomy.
+  // Preserve category documents and old URLs, and migrate references before redirecting.
+  const nailParent = await Category.findOneAndUpdate(
+    {slug:'nail-care-equipment'},
+    {$set:{name:'Nail Care Equipment',parent:null,published:true,redirectTo:null}},
+    {upsert:true,new:true,setDefaultsOnInsert:true}
+  );
+  const manicure = await Category.findOneAndUpdate(
+    {slug:'manicure-and-pedicure'},
+    {$set:{name:'Manicure and Pedicure',parent:nailParent._id,published:true,redirectTo:null}},
+    {upsert:true,new:true,setDefaultsOnInsert:true}
+  );
+  await Product.updateMany({category:manicure._id,subcategory:null},{$set:{category:nailParent._id,subcategory:manicure._id}});
+  await Product.updateMany({category:manicure._id},{$set:{category:nailParent._id}});
+  const oldNails = await Category.findOne({slug:'nails-manicure-and-pedicure'});
+  if (oldNails && String(oldNails._id) !== String(manicure._id)) {
+    await Category.updateMany({parent:oldNails._id},{$set:{parent:manicure._id}});
+    await Product.updateMany({category:oldNails._id,subcategory:null},{$set:{category:nailParent._id,subcategory:manicure._id}});
+    await Product.updateMany({category:oldNails._id},{$set:{category:nailParent._id}});
+    await Product.updateMany({subcategory:oldNails._id},{$set:{category:nailParent._id,subcategory:manicure._id}});
+    await Category.updateOne({_id:oldNails._id},{$set:{published:false,redirectTo:manicure._id,parent:null}});
+  }
   let order = 0;
   for (const [name, children] of Object.entries(catalogueCategories)) {
     const slug = slugify(name);
-    // Recover the canonical main category from the older Nail Care Equipment child.
-    // Keep the same document and its product references; never silently promote
-    // a similarly named category from an unrelated parent.
-    if (slug === 'manicure-and-pedicure') {
-      const existing = await Category.findOne({slug});
-      if (existing?.parent) {
-        const previousParent = await Category.findById(existing.parent).select('slug');
-        if (previousParent?.slug !== 'nail-care-equipment' || existing.name !== name) {
-          throw new Error('Cannot safely promote conflicting catalogue category: '+slug);
-        }
-        await Category.updateOne({_id:existing._id,parent:existing.parent},{$set:{parent:null,published:true}});
-        await Product.updateMany({subcategory:existing._id},{$set:{category:existing._id,subcategory:null}});
-      }
-    }
     const parent = await Category.findOneAndUpdate({slug}, {$setOnInsert:{name,slug,parent:null,published:true,sortOrder:order++}}, {upsert:true,new:true,setDefaultsOnInsert:true});
     if (parent.parent) throw new Error('Catalogue category slug is already assigned to a subcategory: '+slug);
     for (const child of children) {
