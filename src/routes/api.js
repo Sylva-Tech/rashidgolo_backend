@@ -542,7 +542,7 @@ adminRouter.get('/media', authorize('media.manage'), handle(async (req, res) => 
   const [items, total] = await Promise.all([MediaAsset.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), MediaAsset.countDocuments()]);
   res.json(itemResponse(items, total, page, limit));
 }));
-adminRouter.post('/media', authorize('media.manage'), imageUpload.array('images', 8), handle(async (req, res) => {
+const handleImageUpload = handle(async (req, res) => {
   if (!req.files?.length) return res.status(400).json({ message: 'Choose one or more JPG, PNG, WebP or AVIF images (maximum 6 MB each).' });
   const alt = String(req.body.alt || '').slice(0, 200);
   const uploaded = [];
@@ -552,7 +552,9 @@ adminRouter.post('/media', authorize('media.manage'), imageUpload.array('images'
     uploaded.push(asset);
   }
   res.status(201).json({ items: uploaded });
-}));
+});
+adminRouter.post('/media', authorize('media.manage'), imageUpload.array('images', 8), handleImageUpload);
+adminRouter.post('/category-images', authorize('home.categories.edit'), imageUpload.array('images', 1), handleImageUpload);
 adminRouter.patch('/media/:id', authorize('media.manage'), handle(async (req, res) => {
   const body = validate(z.object({ alt: z.string().max(200) }), req.body);
   const item = await MediaAsset.findByIdAndUpdate(req.params.id, { $set: body }, { new: true, runValidators: true });
