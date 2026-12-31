@@ -380,6 +380,14 @@ function registerCrud(path, Model, permission, options = {}) {
       // A product edit must only update fields supplied for that product. Never let omitted form fields clear another pricing field.
       for (const [key, value] of Object.entries(values)) if (value === undefined) delete values[key];
     }
+    if (Model === Category && Object.hasOwn(values, 'parent')) {
+      if (values.parent === '' || values.parent === null) values.parent = null;
+      else {
+        if (!mongoose.isValidObjectId(values.parent) || String(values.parent) === req.params.id) return res.status(400).json({message:'Choose a valid main category as the parent.'});
+        const parent = await Category.findById(values.parent).select('parent').lean();
+        if (!parent || parent.parent) return res.status(400).json({message:'The parent must be an existing main category.'});
+      }
+    }
     for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
     for (const key of ['priority','sortOrder']) if (key in values) values[key] = Number(values[key]) || 0;
     if (Model === Product) { const current = await Model.findById(req.params.id); if (!current) return res.status(404).json({ message: 'Record not found.' }); const nextStatus = values.status ?? current.status; const nextPrice = values.price !== undefined ? values.price : current.price; const nextOriginal = values.originalPrice !== undefined ? values.originalPrice : current.originalPrice; if (nextStatus === 'published' && (!Number.isFinite(nextPrice) || nextPrice <= 0)) return res.status(400).json({ message: 'A positive selling price is required to publish a product.' }); if (nextOriginal != null && nextPrice != null && nextOriginal < nextPrice) return res.status(400).json({ message: 'Original price cannot be lower than selling price.' }); if (nextPrice > 0) values.priceOnRequest = false; }
