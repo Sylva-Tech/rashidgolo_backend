@@ -377,6 +377,7 @@ function registerCrud(path, Model, permission, options = {}) {
     const body = safeObject(req.body);
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
     if(Model===Advertisement && values.status==='active' && req.admin.role!=='super-admin')return res.status(403).json({message:'Only the super administrator can approve and publish advertisements.'});
+    if (Model === Category && values.published === true && req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can publish categories.' });
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
@@ -404,6 +405,7 @@ function registerCrud(path, Model, permission, options = {}) {
     if(Model===Advertisement && req.admin.role!=='super-admin' && await Advertisement.exists({_id:req.params.id,status:'active'}))return res.status(403).json({message:'Only the super administrator can change a live advertisement.'});
     const body = safeObject(req.body);
     const values = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key)));
+    if (Model === Category && values.published === true && req.admin.role !== 'super-admin') return res.status(403).json({ message: 'Only the super administrator can publish categories.' });
     for (const key of ['url','destinationUrl','desktopImage','mobileImage']) if (values[key] && !safePublicUrl(values[key])) return res.status(400).json({ message: `${key} must be an HTTPS URL or a site-relative link.` });
     if (makeSlug && values.name) values.slug = slugify(values.slug || values.name);
     if (Model === Product) {
