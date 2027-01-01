@@ -388,6 +388,8 @@ function registerCrud(path, Model, permission, options = {}) {
     if (['published','enabled'].some((key) => key in values)) for (const key of ['published','enabled']) if (key in values) values[key] = parseBoolean(values[key]);
     if (Model === Category && values.parent === '') values.parent = null;
     if (Model === Product && values.subcategory === '') values.subcategory = null;
+    if (Model === Product && (!values.category || !mongoose.isValidObjectId(values.category))) return res.status(400).json({ message: 'Choose a valid product category.' });
+    if (Model === Product && values.subcategory != null && !mongoose.isValidObjectId(values.subcategory)) return res.status(400).json({ message: 'Choose a valid product subcategory or leave it blank.' });
     if (values.priority !== undefined) values.priority = Number(values.priority) || 0;
     if (values.sortOrder !== undefined) values.sortOrder = Number(values.sortOrder) || 0;
     if (Model === Product && values.price > 0) values.priceOnRequest = false;
@@ -409,6 +411,11 @@ function registerCrud(path, Model, permission, options = {}) {
     if (Model === Product) {
       if (typeof values.specifications === 'string') { try { values.specifications = JSON.parse(values.specifications); } catch { return res.status(400).json({ message: 'Specifications must contain valid JSON.' }); } }
       if (values.images !== undefined) { try { values.images = normalizeProductImages(values.images); } catch (error) { return res.status(400).json({ message: error.message }); } }
+      if (Object.hasOwn(values, 'subcategory')) {
+        if (values.subcategory === '' || values.subcategory === null) values.subcategory = null;
+        else if (!mongoose.isValidObjectId(values.subcategory)) return res.status(400).json({ message: 'Choose a valid product subcategory or leave it blank.' });
+      }
+      if (Object.hasOwn(values, 'category') && !mongoose.isValidObjectId(values.category)) return res.status(400).json({ message: 'Choose a valid product category.' });
       if (values.originalPrice === '' || values.originalPrice === null) delete values.originalPrice; else if (values.originalPrice !== undefined) values.originalPrice = Number(values.originalPrice);
       values.priceOnRequest = values.priceOnRequest === undefined ? undefined : parseBoolean(values.priceOnRequest); values.featured = values.featured === undefined ? undefined : parseBoolean(values.featured); if (values.featured !== undefined) values.featuredOverride = values.featured; if (values.price === '') values.price = null; else if (values.price !== undefined) values.price = Number(values.price); if (values.priceOnRequest) values.price = null; if (values.status && values.status !== 'archived') values.adminArchived = false; if (values.updatedBy === undefined) values.updatedBy = req.admin._id;
       // A product edit must only update fields supplied for that product. Never let omitted form fields clear another pricing field.
